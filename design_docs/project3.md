@@ -13,11 +13,11 @@ implemented behavior. Automatic discovery, topology negotiation, and automatic
 repair of disconnected groups are out of scope.
 
 Manager and worker nodes now start with empty peer-list objects. Read
-operations are implemented and the existing status response shapes are
-preserved. The legacy manager and worker attributes are read-only snapshots;
-mutating a returned list does not update the peer list. Mutation and worker
-claim operations remain unimplemented; peer-management and assignment routes
-have not been added, so nodes cannot yet be connected through the application.
+and mutation operations are implemented and the existing status response
+shapes are preserved. The legacy manager and worker attributes are read-only
+snapshots; mutating a returned list does not update the peer list.
+Peer-management and assignment routes have not been added, so nodes cannot
+yet be connected through the application.
 Peer membership is not read from configuration or persisted across restarts.
 
 ## Peer-list objects
@@ -35,35 +35,38 @@ PeerList
   +-- WorkerPeerList
 ```
 
-`PeerList` provides only genuinely shared behavior, such as validation and
-inspecting or counting known peers. The role-specific subclasses enforce
-their own rules. A peer list represents local state; it does not itself send
-network requests.
+`PeerList` defines the common inspection interface. The role-specific
+subclasses enforce their own rules. A peer list represents local state; it
+does not itself send network requests.
 
 ### ManagerPeerList
 
 Keep separate collections for known peer managers and directly overseen
-workers. Proposed operations include:
+workers. Operations include:
 
 - `add_manager`, `remove_manager`, and `get_managers`.
 - `add_worker`, `remove_worker`, and `get_workers`.
 - Local counts of known managers and overseen workers.
 
-A fourth distinct manager must be rejected explicitly rather than silently
-discarded or replacing an existing peer. Duplicate additions must not create
-duplicate entries. Manager peers are other nodes, not the manager itself.
+A fourth distinct manager is rejected explicitly rather than silently
+discarded or replacing an existing peer. Adding an identical record is a
+no-op, including when the manager limit is reached; a different record with
+the same node ID raises `ValueError`. Removing a missing ID raises `KeyError`.
+Manager peers are other nodes, not the manager itself.
 Workers in this list are this manager's own workers, not those overseen by
 peer managers.
 
 ### WorkerPeerList
 
-Store zero or one manager and no worker peers. Proposed operations include
+Store zero or one manager and no worker peers. Operations include
 `get_manager`, `set_manager`, and `clear_manager`. An unassigned worker is
 valid during initialization or reassignment.
 
-The local setter may explicitly replace the current value, but an incoming
-assignment request must use a separate protected claim operation: it must
-never overwrite a different existing manager. Reassignment requires an
+The local setter explicitly replaces the current value, while the separate
+locked claim operation never overwrites a different existing manager. An
+identical repeat claim reports `already_assigned`; a claim with the same ID
+but conflicting peer data raises `ValueError`. Clearing an already empty
+assignment is a no-op. Reassignment requires an
 explicit operator-controlled process; its network protocol is not yet
 specified.
 
@@ -75,12 +78,13 @@ role and capacity rules. If bulk setters are provided, they validate the
 entire input before changing local state.
 
 Each immutable `Peer` record holds a node ID, IP address, and role without
-holding a running `Node` object. Initial peer lists deduplicate identical
+holding a running `Node` object. Peer lists deduplicate identical
 records by node ID and reject conflicting records with the same ID. Peer
 roles are checked against the list in which they are stored. IP addresses
 are validated and normalized; different IDs can share an IP in future
 deployments. The current manager self-check uses its configured IP, which
-assumes unique addresses in this lab.
+assumes unique addresses in this lab. A non-empty configured manager IP must
+be a valid IP address and is normalized for this comparison.
 
 Node IDs remain strings for compatibility: configured IDs are not required
 to be GUIDs, and automatically generated GUIDs change on restart. Stable
@@ -157,10 +161,9 @@ response shapes. Until the future management APIs exist, the demo nodes start
 with empty lists. Demo and test scripts can later initialize the lab topology
 through those APIs.
 
-Implement and test local peer-list structures first, followed by the
-assignment routes and handshake. Tests should cover empty lists, the
+The local peer-list structures are implemented; assignment routes and the
+handshake remain future work. Tests cover empty lists, the
 three-manager boundary and rejection of a fourth, duplicate peers, multiple
-workers, snapshot protection, and worker manager replacement. Assignment
-tests should cover accepted and repeated claims, refusal by an already
-assigned worker, concurrent competing claims, partial batch results, and
-unconfirmed requests and retries.
+workers, snapshot protection, worker manager replacement, and concurrent
+competing claims. Future assignment-route tests should cover partial batch
+results and unconfirmed requests and retries.
