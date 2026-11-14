@@ -13,6 +13,23 @@ class Peer:
     ip_address: str
     node_type: Literal["manager", "worker"]
 
+    @classmethod
+    def manager_from_data(cls, data: object) -> "Peer":
+        """Validate an incoming manager peer record."""
+        if (
+            not isinstance(data, dict)
+            or set(data) != {"node_id", "ip_address", "node_type"}
+            or not isinstance(data["node_id"], str)
+            or not isinstance(data["ip_address"], str)
+            or data["node_type"] != "manager"
+        ):
+            raise ValueError("Invalid manager peer")
+        return cls(
+            node_id=data["node_id"],
+            ip_address=data["ip_address"],
+            node_type="manager",
+        )
+
     def __post_init__(self) -> None:
         if not isinstance(self.node_id, str) or not self.node_id.strip():
             raise ValueError("Peer node ID must not be empty")

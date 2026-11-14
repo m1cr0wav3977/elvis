@@ -168,7 +168,9 @@ class Node:
 
         return jsonify({"order_id": order.order_id, "status": order.status.value}), 202
 
-    def _order_authorization_error(self, unavailable_message: str):
+    def _order_authorization_error(
+        self, unavailable_message: str, invalid_message: str = "invalid order"
+    ):
         if not self.order_token:
             return jsonify({"error": unavailable_message}), 503
 
@@ -179,7 +181,7 @@ class Node:
             or scheme.lower() != "bearer"
             or not hmac.compare_digest(token, self.order_token)
         ):
-            return jsonify({"error": "invalid order"}), 401
+            return jsonify({"error": invalid_message}), 401
         return None
 
     @staticmethod

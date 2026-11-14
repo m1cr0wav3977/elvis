@@ -1,8 +1,9 @@
 import configparser
 
-from flask import jsonify
+from flask import jsonify, request
 
 from elvis_botnet.node import Node
+from elvis_botnet.peer import Peer
 from elvis_botnet.peer_list import ManagerPeerList
 
 
@@ -41,6 +42,11 @@ class Manager(Node):
             view_func=self.status,
             methods=["GET"]
         )
+        self.app.add_url_rule(
+            "/peers/managers",
+            view_func=self.add_peer_manager,
+            methods=["POST"]
+        )
 
     def status(self):
         return jsonify({
@@ -48,3 +54,22 @@ class Manager(Node):
             "managers": self.managers,
             "workers": self.workers,
         })
+
+    def add_peer_manager(self):
+        auth_error = self._order_authorization_error(
+            "manager peer registration unavailable", "invalid authorization"
+        )
+        if auth_error is not None:
+            return auth_error
+
+        try:
+            manager = Peer.manager_from_data(request.get_json(silent=True))
+        except ValueError:
+            return jsonify({"error": "invalid manager peer"}), 400
+        if manager.node_id == self.node_id:
+            return jsonify({"error": "manager peer conflict"}), 409
+        try:
+            self.peer_list.add_manager(manager)
+        except ValueError:
+            return jsonify({"error": "manager peer conflict"}), 409
+        return jsonify({"status": "registered"}), 200

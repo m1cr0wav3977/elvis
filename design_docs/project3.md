@@ -16,8 +16,10 @@ Manager and worker nodes now start with empty peer-list objects. Read
 and mutation operations are implemented and the existing status response
 shapes are preserved. The legacy manager and worker attributes are read-only
 snapshots; mutating a returned list does not update the peer list.
-Peer-management and assignment routes have not been added, so nodes cannot
-yet be connected through the application.
+Workers expose an authenticated `POST /manager/claim` route using the existing
+claim operation. Managers expose `POST /peers/managers` to register a peer
+manager locally. The manager-side worker-assignment route has not been added,
+so the manager does not yet initiate or record claims.
 Peer membership is not read from configuration or persisted across restarts.
 
 ## Peer-list objects
@@ -94,12 +96,20 @@ with a peer without placing private keys or shared secrets in the record.
 
 ## Manual manager topology
 
-The operator will manually set up to three other managers for each manager
-through a future API, rather than a configuration file. Three
+The operator can manually set up to three other managers for each manager
+through the local API, rather than a configuration file. Three
 neighbors give the operator more options for redundant links, but the limit
 does not guarantee connectivity or prevent isolated clusters. For a simple
 bidirectional topology, configure each relationship on both managers; a
 local update does not automatically update the other manager.
+
+The operator can register one manager at a time with `POST /peers/managers`,
+using the shared token and the same peer JSON fields as worker claims. A valid
+new or identical existing peer returns `200` and `{"status": "registered"}`.
+Invalid input returns `400`; a self-reference, conflicting ID, or fourth
+manager returns `409`. Invalid authorization returns `401`, and a missing
+token returns `503`. This route only updates local state; it makes no request
+to the peer.
 
 Partial knowledge is not a guarantee that no manager knows the whole network:
 in a small deployment a manager may know all other managers. Larger
@@ -123,10 +133,12 @@ entries. An unconfirmed result is not proof of either acceptance or refusal:
 the worker may have accepted before its reply was lost.
 
 The worker's check and claim must be one protected operation so two concurrent
-managers cannot both successfully claim an unassigned worker. HTTP routes and
-communication code coordinate the handshake; peer-list objects enforce local
-state rules. Exact route names and request and response schemas remain to be
-designed.
+managers cannot both successfully claim an unassigned worker. The worker's `POST /manager/claim` accepts exactly `node_id`, `ip_address`,
+and `node_type` fields (the role must be `manager`) with the shared bearer
+token. It returns `200` for `accepted` or `already_assigned`, `409` for
+`refused` or conflicting data, `400` for invalid input, `401` for invalid
+authorization, and `503` if no token is configured. The manager-side HTTP
+route, response schema, and communication code remain to be designed.
 
 Updates to two nodes are not atomic. Timeouts, failures, or restarts can leave
 the lists inconsistent; a safe retry and an operator-visible status check can

@@ -66,9 +66,27 @@ POST endpoint validates and enqueues an order; each node automatically drains
 its local queue every 60 seconds in dry-run mode through
 `Node.process_pending_orders()`.
 
-Peer lists currently start empty. Peer-management and worker-assignment APIs
-are planned but not yet implemented, so the demo does not initialize peer
-relationships. Existing `[peers]` configuration is no longer used.
+Peer lists currently start empty. Workers expose `POST /manager/claim` to
+record an assigned manager, but the manager-side assignment workflow is not
+implemented yet, so the demo does not initialize peer relationships. Existing
+`[peers]` configuration is no longer used.
+
+The worker claim endpoint uses the same shared bearer token as orders. Its
+JSON body has exactly `node_id`, `ip_address`, and `node_type` (which must be
+`"manager"`). It returns HTTP `200` with `"status": "accepted"` or
+`"already_assigned"`, HTTP `409` with `"status": "refused"` for a different
+manager, and HTTP `409` with an error for conflicting data for the same ID.
+Invalid input returns `400`, invalid authorization returns `401`, and a missing
+configured token returns `503`. The token identifies a trusted lab participant,
+not an individual manager; use only in the isolated lab.
+
+Managers also expose `POST /peers/managers` for the operator to register one
+known manager locally using the same token and peer JSON shape. A successful
+addition or identical retry returns `200` with `"status": "registered"`.
+Invalid input returns `400`; adding a fourth manager, the manager itself, or
+conflicting data for an existing ID returns `409`. Authentication failures
+return `401`, or `503` if the token is not configured. This does not contact
+the other manager or automatically establish a reciprocal relationship.
 
 ```bash
 # Base info shared by all nodes
