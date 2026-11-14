@@ -65,13 +65,6 @@ config_files=(
     "$LOCAL_TMP/worker3.ini"
 )
 
-scp \
-    "$ROOT_DIR/build/elvis-node" \
-    "${config_files[@]}" \
-    "$ROOT_DIR/scripts/test-stu.sh" \
-    "$ROOT_DIR/scripts/test_demo.py" \
-    "${REMOTE_HOST}:~/www/"
-
 ssh "$REMOTE_HOST" 'bash -s' <<'REMOTE'
 set -euo pipefail
 REMOTE_DIR="$HOME/www"
@@ -84,7 +77,7 @@ busy = []
 for port in range(8081, 8087):
     sock = socket.socket()
     try:
-        sock.bind(("127.0.0.1", port))
+        sock.bind(("0.0.0.0", port))
     except OSError:
         busy.append(port)
     finally:
@@ -93,19 +86,27 @@ if busy:
     raise SystemExit(
         "Ports already in use: "
         + ", ".join(map(str, busy))
-        + ". Stop prior nodes manually before deploying."
+        + ". Run stop-stu.sh before deploying."
     )
 PY
+REMOTE
 
-chmod +x elvis-node test-stu.sh
+scp \
+    "$ROOT_DIR/build/elvis-node" \
+    "${config_files[@]}" \
+    "$ROOT_DIR/scripts/init-stu.sh" \
+    "$ROOT_DIR/scripts/test-stu.sh" \
+    "$ROOT_DIR/scripts/stop-stu.sh" \
+    "$ROOT_DIR/scripts/stu_nodes.py" \
+    "$ROOT_DIR/scripts/test_demo.py" \
+    "${REMOTE_HOST}:~/www/"
+
+ssh "$REMOTE_HOST" 'bash -s' <<'REMOTE'
+set -euo pipefail
+REMOTE_DIR="$HOME/www"
+cd "$REMOTE_DIR"
+chmod +x elvis-node init-stu.sh test-stu.sh stop-stu.sh
 chmod 600 manager1.ini manager2.ini manager3.ini worker1.ini worker2.ini worker3.ini
 
-for name in manager1 manager2 manager3 worker1 worker2 worker3; do
-    nohup "$REMOTE_DIR/elvis-node" --config "$REMOTE_DIR/$name.ini" \
-        > "$REMOTE_DIR/$name.log" 2>&1 < /dev/null &
-    echo "$!" > "$REMOTE_DIR/$name.pid"
-done
-
-printf 'Started six nodes. Logs: %s/{manager1,manager2,manager3,worker1,worker2,worker3}.log\n' "$REMOTE_DIR"
-printf 'Test entry point: %s/test-stu.sh\n' "$REMOTE_DIR"
+printf 'Deployed files to %s. On Stu, run ./init-stu.sh, then ./test-stu.sh.\n' "$REMOTE_DIR"
 REMOTE

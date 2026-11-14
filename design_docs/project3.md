@@ -99,42 +99,50 @@ future work.
 
 ## Stu deployment and test
 
-The Stu deployment script builds the Linux binary and generates six INI files:
-three managers and three workers. Each manager is configured for its assigned
-worker, and each worker can contact its manager for status feedback. The
-script reads the shared token from `configs/manager1.ini` and writes it into
-the generated node configs. It starts six processes on ports `8081`–`8086`
-without stopping previous ones; those ports must be free before deployment.
-Logs are written to `~/www/manager1.log`, `manager2.log`, `manager3.log`,
-`worker1.log`, `worker2.log`, and `worker3.log`.
+From the local project checkout, run `./scripts/deploy_to_stu.sh` to build the
+Linux binary, generate six INI files, and copy the binary, configs, and Stu
+scripts to `~/www/` on Stu. The token comes from the local
+`configs/manager1.ini` and is written to each generated config. Deployment
+does not start or stop nodes; run `./stop-stu.sh` on Stu before redeploying if
+nodes are already running.
 
-The deployment script does not stop existing nodes automatically. Stop any
-previous processes manually before redeployment; deployment fails if one of
-the required ports is already occupied. Public Stu URLs depend on the server's
-port or reverse-proxy setup, so configure routing for peer-to-peer calls and
-for API access from the test client.
+On Stu, run the scripts from `~/www/`:
 
-Set `ELVIS_MANAGER1_URL`, `ELVIS_MANAGER2_URL`, `ELVIS_MANAGER3_URL`,
-`ELVIS_WORKER1_URL`, `ELVIS_WORKER2_URL`, and `ELVIS_WORKER3_URL` on the test
-client to the six reachable API URLs. Run `bash scripts/test-stu.sh` from the
-local project checkout; it reads the local INIs for the shared token and
-executes the demonstration: assign one worker to each manager, register each
-manager with the other two, dispatch one dry-run order per manager, and wait
-for worker completion feedback. See the [README API reference](../README.md#api-reference)
-for request formats, authentication, and response details.
+```bash
+cd ~/www
+./init-stu.sh
+./test-stu.sh
+./stop-stu.sh
+```
+
+`init-stu.sh` starts three managers and three workers, assigns one worker to
+each manager, and registers each manager with the other two. `test-stu.sh`
+dispatches one dry-run order per manager and waits for completion feedback;
+it can be rerun without rebuilding the topology. `stop-stu.sh` stops the
+recorded node processes, checking their identities before signaling them.
+If initialization fails, inspect the logs and run `stop-stu.sh` before
+retrying.
+
+The scripts run on Stu and use localhost and the ports from the deployed INI
+files automatically (by default managers `8081`–`8083`, workers
+`8084`–`8086`). No URL environment variables or public proxy routes are needed.
+Node logs remain in `~/www/manager1.log`, `manager2.log`, `manager3.log`,
+`worker1.log`, `worker2.log`, and `worker3.log`. See the
+[README API reference](../README.md#api-reference) for request formats,
+authentication, and response details.
 
 ### Trying an individual route
 
-Use the public URL configured for the node you want to test. `GET /health`
+On Stu, use localhost and the node's configured port. `GET /health`
 and `GET /info` do not require authentication. Protected routes require the
 shared token in an HTTP Bearer header. Load the token from the local manager
 INI without printing it, then use the variable in `curl`:
 
 ```bash
 export ELVIS_ORDER_TOKEN="$(
-  python3 -c 'import configparser; c=configparser.ConfigParser(); c.read("configs/manager1.ini"); print(c.get("auth", "order_token"))'
+  python3 -c 'import configparser; c=configparser.ConfigParser(); c.read("manager1.ini"); print(c.get("auth", "order_token"))'
 )"
-export MANAGER1_URL='https://<stu-host>/<manager-1-route>'
+export MANAGER1_URL='http://127.0.0.1:8081'
 
 curl "$MANAGER1_URL/health"
 curl -H "Authorization: Bearer ${ELVIS_ORDER_TOKEN}" "$MANAGER1_URL/status"
@@ -150,5 +158,4 @@ curl -X POST "$MANAGER1_URL/orders/dispatch" \
 ```
 
 A `401` usually means the header or token is wrong; `503` means that
-node has no token configured. Deployment-specific public routes may require
-proxy paths and may not map directly to the node's internal port.
+node has no token configured.

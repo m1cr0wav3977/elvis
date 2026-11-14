@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise manager assignment, topology, dispatch, and worker feedback."""
 
+import argparse
 import configparser
 import json
 import os
@@ -22,6 +23,7 @@ NODES = (
     ("worker-2", "ELVIS_WORKER2_URL"),
     ("worker-3", "ELVIS_WORKER3_URL"),
 )
+CONFIG_NAMES = ("manager1", "manager2", "manager3", "worker1", "worker2", "worker3")
 
 
 def fail(message: str) -> NoReturn:
@@ -29,7 +31,7 @@ def fail(message: str) -> NoReturn:
     raise SystemExit(1)
 
 
-def load_token() -> str:
+def config_directory() -> Path:
     script_dir = Path(__file__).resolve().parent
     config_dirs = (
         script_dir / "configs",
@@ -42,29 +44,19 @@ def load_token() -> str:
             for candidate in config_dirs
             if all(
                 (candidate / f"{name}.ini").is_file()
-                for name in (
-                    "manager1",
-                    "manager2",
-                    "manager3",
-                    "worker1",
-                    "worker2",
-                    "worker3",
-                )
+                for name in CONFIG_NAMES
             )
         ),
         None,
     )
     if config_dir is None:
         fail("Could not find all six node INI files beside the script or in configs/")
+    return config_dir
+
+
+def load_token(config_dir: Path) -> str:
     tokens = set()
-    for name in (
-        "manager1",
-        "manager2",
-        "manager3",
-        "worker1",
-        "worker2",
-        "worker3",
-    ):
+    for name in CONFIG_NAMES:
         config_path = config_dir / f"{name}.ini"
         if not config_path.is_file():
             fail(f"Missing node config: {config_path}")
@@ -123,6 +115,7 @@ def request(
 
 
 def wait_for_nodes(urls: dict[str, str], timeout: int) -> None:
+    print("\nChecking that all six nodes are reachable...")
     deadline = time.monotonic() + timeout
     pending = set(urls)
     while pending and time.monotonic() < deadline:
@@ -146,14 +139,30 @@ def wait_for_nodes(urls: dict[str, str], timeout: int) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("phase", nargs="?", choices=("all", "init", "orders"), default="all")
+    parser.add_argument(
+        "--stu", action="store_true",
+        help="Use localhost and ports from the deployed Stu INI files",
+    )
+    args = parser.parse_args()
     global TOKEN
-    TOKEN = load_token()
+    config_dir = Path(__file__).resolve().parent if args.stu else config_directory()
+    TOKEN = load_token(config_dir)
     if not TOKEN:
         fail("A shared order token must be configured in manager1.ini")
-    urls = {name: os.environ.get(variable, "").rstrip("/") for name, variable in NODES}
-    missing = [variable for name, variable in NODES if not urls[name]]
-    if missing:
-        fail(f"Missing endpoint variables: {', '.join(missing)}")
+    if args.stu:
+        urls = {}
+        for (name, _), config_name in zip(NODES, CONFIG_NAMES):
+            config = configparser.ConfigParser()
+            config.read(config_dir / f"{config_name}.ini")
+            port = config.getint("node", "port")
+            urls[name] = f"http://127.0.0.1:{port}"
+    else:
+        urls = {name: os.environ.get(variable, "").rstrip("/") for name, variable in NODES}
+        missing = [variable for name, variable in NODES if not urls[name]]
+        if missing:
+            fail(f"Missing endpoint variables: {', '.join(missing)}")
 
     timeout = int(os.environ.get("ELVIS_TEST_TIMEOUT", "90"))
     if timeout < 1:
@@ -185,8 +194,23 @@ def main() -> None:
 
     manager_names = tuple(managers)
     worker_names = tuple(workers)
+    if args.phase in ("all", "init"):
+        initialize_topology(urls, managers, workers, manager_names, worker_names)
+    if args.phase in ("all", "orders"):
+        dispatch_orders(urls, manager_names, timeout)
+
+
+def initialize_topology(
+    urls: dict[str, str],
+    managers: dict[str, dict[str, str]],
+    workers: dict[str, dict[str, str]],
+    manager_names: tuple[str, ...],
+    worker_names: tuple[str, ...],
+) -> None:
+    print("\nAssigning one worker to each manager:")
     for index, manager_name in enumerate(manager_names):
         worker_name = worker_names[index]
+        print(f"Joining {worker_name} to {manager_name}...")
         result = request(
             urls[manager_name],
             "POST",
@@ -207,10 +231,12 @@ def main() -> None:
         if workers[worker_name]["ip_address"] not in manager_status.get("workers", []):
             fail(f"{manager_name} does not list {worker_name} after assignment")
 
+    print("\nLinking each manager with the other two:")
     for manager_name in manager_names:
         for peer_name in manager_names:
             if peer_name == manager_name:
                 continue
+            print(f"Linking {manager_name} with peer {peer_name}...")
             peer = managers[peer_name]
             result = request(
                 urls[manager_name],
@@ -225,9 +251,15 @@ def main() -> None:
             if result.get("status") != "registered":
                 fail(f"{manager_name} did not register {peer_name}")
 
+
+def dispatch_orders(
+    urls: dict[str, str], manager_names: tuple[str, ...], timeout: int
+) -> None:
+    print("\nDispatching one dry-run order from each manager:")
     dispatch_ids: dict[str, str] = {}
-    for index, manager_name in enumerate(manager_names):
+    for manager_name in manager_names:
         order_id = f"project3-demo-{uuid.uuid4()}"
+        print(f"Sending a dry-run order from {manager_name} to its worker...")
         result = request(
             urls[manager_name],
             "POST",
@@ -257,6 +289,7 @@ def main() -> None:
 
     deadline = time.monotonic() + timeout
     remaining = set(manager_names)
+    print("\nWaiting for worker processing and completion feedback...")
     while remaining and time.monotonic() < deadline:
         for manager_name in tuple(remaining):
             order_id = dispatch_ids[manager_name]
@@ -285,7 +318,7 @@ def main() -> None:
             "Worker completion was not reported before timeout; inspect node logs "
             "and check ELVIS_TEST_TIMEOUT."
         )
-    print("All three workers completed their dry-run orders and reported status.")
+    print("\nAll three workers completed their dry-run orders and reported status.")
 
 
 if __name__ == "__main__":
