@@ -1,9 +1,5 @@
 # Deliverable 1 Design
 
-**A demo of the project can be seen by sending a GET request to
-https://cs610.catamountcyber.com/ with the health, info, or status route. Only
-the manager node is exposed.**
-
 A peer-to-peer botnet is an interesting engineering challenge because it needs
 sufficient mechanisms to act in a distributed manner. A herder (botnet
 operator) needs a way to issue orders to the botnet. The botnet needs to

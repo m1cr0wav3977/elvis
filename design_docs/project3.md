@@ -1,0 +1,151 @@
+# Project 3 Design
+
+## Scope
+
+Project 3 will introduce peer-list objects for the existing manager/worker
+architecture. Operators will configure manager peers manually and submit
+workers to managers for assignment. A worker may have only one manager; a
+manager may know up to three other managers and oversee any number of workers,
+subject to available resources.
+
+This is a design for an authorized, isolated lab, not a description of
+implemented behavior. Automatic discovery, topology negotiation, and automatic
+repair of disconnected groups are out of scope.
+
+The `peer_list.py` module contains class and method skeletons only. Their
+operations are not implemented or connected to nodes yet; the existing peer
+configuration and status routes remain unchanged.
+
+## Peer-list objects
+
+Nodes retain their existing class hierarchy: `Manager` and `Worker` extend
+`Node`. Each owns a peer-list object appropriate to its role:
+
+```text
+Node
+  +-- Manager  -- owns --> ManagerPeerList
+  +-- Worker   -- owns --> WorkerPeerList
+
+PeerList
+  +-- ManagerPeerList
+  +-- WorkerPeerList
+```
+
+`PeerList` provides only genuinely shared behavior, such as validation and
+inspecting or counting known peers. The role-specific subclasses enforce
+their own rules. A peer list represents local state; it does not itself send
+network requests.
+
+### ManagerPeerList
+
+Keep separate collections for known peer managers and directly overseen
+workers. Proposed operations include:
+
+- `add_manager`, `remove_manager`, and `get_managers`.
+- `add_worker`, `remove_worker`, and `get_workers`.
+- Local counts of known managers and overseen workers.
+
+A fourth distinct manager must be rejected explicitly rather than silently
+discarded or replacing an existing peer. Duplicate additions must not create
+duplicate entries. Manager peers are other nodes, not the manager itself.
+Workers in this list are this manager's own workers, not those overseen by
+peer managers.
+
+### WorkerPeerList
+
+Store zero or one manager and no worker peers. Proposed operations include
+`get_manager`, `set_manager`, and `clear_manager`. An unassigned worker is
+valid during initialization or reassignment.
+
+The local setter may explicitly replace the current value, but an incoming
+assignment request must use a separate protected claim operation: it must
+never overwrite a different existing manager. Reassignment requires an
+explicit operator-controlled process; its network protocol is not yet
+specified.
+
+### Access and validation
+
+Getters return immutable snapshots or copies rather than exposing mutable
+internal collections. Changes go through methods that enforce the relevant
+role and capacity rules. If bulk setters are provided, they validate the
+entire input before changing local state.
+
+Initially, peer addresses can remain strings, consistent with the current
+configuration. If more information becomes necessary, a peer record can
+hold an ID, address, role, and last-observed time without storing a running
+`Node` object. An address or claimed ID alone is not authenticated identity.
+
+## Manual manager topology
+
+The operator configures up to three other managers for each manager. Three
+neighbors give the operator more options for redundant links, but the limit
+does not guarantee connectivity or prevent isolated clusters. For a simple
+bidirectional topology, configure each relationship on both managers; a
+local update does not automatically update the other manager.
+
+Partial knowledge is not a guarantee that no manager knows the whole network:
+in a small deployment a manager may know all other managers. Larger
+deployments still require deliberate topology planning.
+
+## Worker assignment
+
+The operator submits a list of one or more worker addresses to a manager. The
+manager requests assignment from each worker, independently:
+
+1. If a worker has no manager, it records the requesting manager and accepts.
+2. If it already has that same manager, it confirms the existing assignment.
+3. If it has a different manager, it refuses without changing its assignment.
+4. The manager adds the worker to its own list only after confirmed acceptance
+   or confirmation that the same assignment already exists.
+
+The operator receives a separate result for each worker: accepted, already
+assigned to this manager, refused, or unconfirmed because no reliable reply
+was received. A retry of the same claim is safe and does not create duplicate
+entries. An unconfirmed result is not proof of either acceptance or refusal:
+the worker may have accepted before its reply was lost.
+
+The worker's check and claim must be one protected operation so two concurrent
+managers cannot both successfully claim an unassigned worker. HTTP routes and
+communication code coordinate the handshake; peer-list objects enforce local
+state rules. Exact route names and request and response schemas remain to be
+designed.
+
+Updates to two nodes are not atomic. Timeouts, failures, or restarts can leave
+the lists inconsistent; a safe retry and an operator-visible status check can
+help reconcile them. Persistence and a complete reassignment or recovery
+protocol remain design decisions.
+
+## Authentication and lab boundaries
+
+For project 3, use the existing single shared lab secret to protect
+operator-facing and node-to-node assignment operations. A shared secret
+establishes possession of the secret, not the identity or role of the
+requesting node. Consequently, a participant with the secret can impersonate
+a manager; comparing a supplied manager ID or address does not solve this.
+This is a deliberate limitation for an isolated, trusted lab.
+
+The existing HTTP service does not encrypt the token or traffic in transit.
+Keep this design within an authorized isolated environment. Project 4 will
+address per-node credentials and protection of inter-cluster and assignment
+communications.
+
+## Counts, compatibility, and testing
+
+Each peer list can provide local counts. Summing manager peer counts does not
+give a reliable global node count: neighbors can overlap, some may be unknown,
+and observations may be stale. An exact lab count could instead come from a
+separate operator-controlled inventory of unique node IDs; a distributed
+aggregate should be described as an estimate unless completeness and
+deduplication are established.
+
+The current configuration supplies manager and worker addresses, and
+`/status` exposes manager and worker peer information. Preserve those
+response shapes when introducing the new objects.
+
+Implement and test local peer-list structures first, followed by the
+assignment routes and handshake. Tests should cover empty lists, the
+three-manager boundary and rejection of a fourth, duplicate peers, multiple
+workers, snapshot protection, and worker manager replacement. Assignment
+tests should cover accepted and repeated claims, refusal by an already
+assigned worker, concurrent competing claims, partial batch results, and
+unconfirmed requests and retries.

@@ -12,7 +12,10 @@ The project will be submitted in 4 installments:
 
 3. Peer list structure and methods - how do you prevent each node from having a list of all other nodes? How do you keep track of how many nodes you have? Establish precedence between manager and worker nodes.
 
-4. How can traffic between nodes be secured and/or obscured?
+4. Secure node communications. Replace the shared lab secret with per-node
+credentials so nodes can authenticate manager identities during inter-cluster
+communication and worker assignment. Protect traffic against unauthorized
+access and modification.
 
 This project will not workaround NAT and will assume that all nodes are available publicly. The output is a Linux binary, no Windows compatibility. 
 
