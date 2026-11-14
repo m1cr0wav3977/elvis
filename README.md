@@ -71,9 +71,21 @@ its local queue every 60 seconds in dry-run mode through
 `Node.process_pending_orders()`.
 
 Peer lists currently start empty. Workers expose `POST /manager/claim` to
-record an assigned manager, but the manager-side assignment workflow is not
-implemented yet, so the demo does not initialize peer relationships. Existing
-`[peers]` configuration is no longer used.
+record an assigned manager. Managers expose `POST /workers/assign` to submit
+one or more worker IP addresses for assignment. The manager checks each
+worker's `/info` endpoint, requests its claim independently, and records the
+worker locally only after the worker confirms acceptance or an existing
+assignment to that manager. Individual results are `accepted`,
+`already_assigned`, `refused`, or `unconfirmed`; an unconfirmed result does
+not mean the worker refused, and the same request can be retried safely.
+Existing `[peers]` configuration is no longer used.
+
+The manager assignment request body contains a non-empty `workers` array of
+worker IP addresses. Each result in the `results` array contains that address
+and its status. Invalid input returns `400`, invalid authorization returns
+`401`, and a missing configured token returns `503`. The manager contacts each
+worker over HTTP using the port configured in its own `[node]` section
+(default `8080`); keep this operation within the authorized isolated lab.
 
 The worker claim endpoint uses the same shared bearer token as orders. Its
 JSON body has exactly `node_id`, `ip_address`, and `node_type` (which must be
@@ -99,6 +111,12 @@ curl http://localhost:8081/info
 
 # Manager node: node info + known peer managers + overseen workers
 curl http://localhost:8081/status
+
+# Assign both demo workers through the demo manager
+curl -X POST http://localhost:8081/workers/assign \
+  -H "Authorization: <configured-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"workers":["172.28.0.12","172.28.0.13"]}'
 
 # Worker node: node info + overseeing manager's IP
 curl http://localhost:8082/status
