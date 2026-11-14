@@ -80,6 +80,18 @@ assignment to that manager. Individual results are `accepted`,
 not mean the worker refused, and the same request can be retried safely.
 Existing `[peers]` configuration is no longer used.
 
+The manager-side order-dispatch model is being introduced separately from
+network forwarding. The planned `POST /orders/dispatch` request uses the
+existing order fields plus a `target` selection: `{"type":"all"}` or
+`{"type":"percentage","value":35}`. Percentage values are integers from 0 to
+100; selection rounds up to the nearest whole worker, so 0% selects none.
+Percentage targeting selects workers randomly from a snapshot of the
+manager's registered workers. The manager stores the selected worker records
+and their initial `pending` delivery states separately from its own order
+queue. The planned response and dispatch-status query will expose the order ID
+and per-worker node ID, IP address, and delivery/lifecycle status. The route,
+delivery, and worker progress feedback are not yet implemented.
+
 The manager assignment request body contains a non-empty `workers` array of
 worker IP addresses. Each result in the `results` array contains that address
 and its status. Invalid input returns `400`, invalid authorization returns

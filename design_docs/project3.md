@@ -18,8 +18,8 @@ shapes are preserved. The legacy manager and worker attributes are read-only
 snapshots; mutating a returned list does not update the peer list.
 Workers expose an authenticated `POST /manager/claim` route using the existing
 claim operation. Managers expose `POST /peers/managers` to register a peer
-manager locally. The manager-side worker-assignment route has not been added,
-so the manager does not yet initiate or record claims.
+manager locally and `POST /workers/assign` to request claims from workers.
+Confirmed workers are added to the manager's local peer list.
 Peer membership is not read from configuration or persisted across restarts.
 
 ## Peer-list objects
@@ -138,7 +138,44 @@ and `node_type` fields (the role must be `manager`) with the shared bearer
 token. It returns `200` for `accepted` or `already_assigned`, `409` for
 `refused` or conflicting data, `400` for invalid input, `401` for invalid
 authorization, and `503` if no token is configured. The manager-side HTTP
-route, response schema, and communication code remain to be designed.
+route independently requests each worker claim, records only confirmed
+assignments, and returns a per-worker result. The request accepts a non-empty
+list of worker IP addresses; the worker's `/info` response provides the worker
+ID used in the manager's peer list.
+
+## Order dispatch planning
+
+Order forwarding and worker lifecycle feedback are a later implementation
+step. The planned `POST /orders/dispatch` request adds a `target` field to the
+existing order envelope:
+
+```json
+{"type": "all"}
+```
+
+or:
+
+```json
+{"type": "percentage", "value": 35}
+```
+
+Percentages are integer values from 0 to 100. Selection uses the ceiling of
+the requested percentage of the registered-worker count, so 0% selects no
+workers and any positive percentage selects at least one when workers are
+available. Percentage selection is random. The selected `Peer` records,
+including worker node IDs and contact addresses, are snapshotted before
+forwarding so later membership changes do not alter a dispatch's recipients.
+The manager's existing order queue remains responsible for its own order;
+separate in-memory dispatch records are keyed by that order ID and start each
+selected worker at `pending`.
+
+The dispatch status model reserves `accepted`, `refused`, `unconfirmed`,
+`processing`, `completed`, and `failed` worker states. These states are not
+updated by this planning implementation: forwarding and authenticated worker
+feedback are still to be implemented. Both the order queue and dispatch
+records are in-memory and are lost on restart. The planned response and
+dispatch-status query will expose the order ID and each worker's ID, address,
+and current state.
 
 Updates to two nodes are not atomic. Timeouts, failures, or restarts can leave
 the lists inconsistent; a safe retry and an operator-visible status check can
@@ -169,13 +206,14 @@ aggregate should be described as an estimate unless completeness and
 deduplication are established.
 
 `/status` exposes manager and worker peer information, retaining the existing
-response shapes. Until the future management APIs exist, the demo nodes start
-with empty lists. Demo and test scripts can later initialize the lab topology
-through those APIs.
+response shapes. The demo nodes start with empty lists; operators can register
+peer managers and assign workers through the authenticated APIs.
 
-The local peer-list structures are implemented; assignment routes and the
-handshake remain future work. Tests cover empty lists, the
+The local peer-list structures, manager registration, worker assignment, and
+worker claim handshake are implemented. Tests cover empty lists, the
 three-manager boundary and rejection of a fourth, duplicate peers, multiple
 workers, snapshot protection, worker manager replacement, and concurrent
-competing claims. Future assignment-route tests should cover partial batch
-results and unconfirmed requests and retries.
+competing claims. Dispatch-planning tests cover percentage boundaries,
+recipient snapshots, and manager queue separation. Future dispatch-route tests
+should cover partial delivery results, unconfirmed requests, retries, and
+worker lifecycle feedback.

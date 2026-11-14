@@ -7,7 +7,9 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from flask import jsonify, request
 
+from elvis_nodes.dispatch import OrderDispatch, OrderDispatchQueue, WorkerSelection
 from elvis_nodes.node import Node
+from elvis_nodes.order import Order
 from elvis_nodes.peer import Peer
 from elvis_nodes.peer_list import ManagerPeerList
 
@@ -36,6 +38,7 @@ class Manager(Node):
         self.peer_list = ManagerPeerList(
             own_address=config["node"].get("ip", ""),
         )
+        self.dispatch_queue = OrderDispatchQueue()
         super().__init__(config)
         self.logger.info("Manager node initialized.")
 
@@ -46,6 +49,18 @@ class Manager(Node):
     @property
     def workers(self) -> list[str]:
         return [peer.ip_address for peer in self.peer_list.get_workers()]
+
+    def plan_dispatch(
+        self, order: Order, selection: WorkerSelection
+    ) -> OrderDispatch:
+        """Snapshot selected workers for an order already in the manager queue."""
+        if self.order_queue.get(order.order_id) is not order:
+            raise ValueError("Dispatch order must be queued on this manager")
+        return self.dispatch_queue.create_dispatch(
+            order.order_id,
+            selection,
+            self.peer_list.get_workers(),
+        )
 
     def register_routes(self):
         super().register_routes()
