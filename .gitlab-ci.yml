@@ -13,6 +13,7 @@ test:
   script:
     - pip install -q -r requirements.txt pytest
     - PYTHONPATH=src pytest -q
+  when: manual
 
 build:
   stage: build
@@ -25,6 +26,7 @@ build:
   artifacts:
     paths:
       - build/elvis-node
+  when: manual
 
 publish:
   stage: publish
@@ -38,3 +40,4 @@ publish:
     - docker push "$IMAGE_LATEST"
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  when: manual

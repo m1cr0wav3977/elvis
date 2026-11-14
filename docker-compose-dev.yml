@@ -1,47 +1,81 @@
-# Demo network: N node containers on a shared bridge network.
 services:
-  node1:
+  manager1:
+    image: elvis-node:dev
     build:
       context: .
       dockerfile: node.Dockerfile
-    container_name: node1
+    container_name: elvis-manager1
     networks:
       node_network:
         ipv4_address: 172.28.0.11
     ports:
       - "8081:8080"
-    command: ["--config", "/app/configs/node1.ini"]
-    environment:
-      ELVIS_ORDER_TOKEN: ${ELVIS_ORDER_TOKEN:-}
+    command: ["--config", "/app/configs/manager1.ini"]
 
-  node2:
+  manager2:
+    image: elvis-node:dev
     build:
       context: .
       dockerfile: node.Dockerfile
-    container_name: node2
+    container_name: elvis-manager2
     networks:
       node_network:
         ipv4_address: 172.28.0.12
     ports:
       - "8082:8080"
-    command: ["--config", "/app/configs/node2.ini"]
-    environment:
-      ELVIS_ORDER_TOKEN: ${ELVIS_ORDER_TOKEN:-}
+    command: ["--config", "/app/configs/manager2.ini"]
 
-
-  node3:
+  manager3:
+    image: elvis-node:dev
     build:
       context: .
       dockerfile: node.Dockerfile
-    container_name: node3
+    container_name: elvis-manager3
     networks:
       node_network:
         ipv4_address: 172.28.0.13
     ports:
       - "8083:8080"
-    command: ["--config", "/app/configs/node3.ini"]
-    environment:
-      ELVIS_ORDER_TOKEN: ${ELVIS_ORDER_TOKEN:-}
+    command: ["--config", "/app/configs/manager3.ini"]
+
+  worker1:
+    image: elvis-node:dev
+    build:
+      context: .
+      dockerfile: node.Dockerfile
+    container_name: elvis-worker1
+    networks:
+      node_network:
+        ipv4_address: 172.28.0.14
+    ports:
+      - "8084:8080"
+    command: ["--config", "/app/configs/worker1.ini"]
+
+  worker2:
+    image: elvis-node:dev
+    build:
+      context: .
+      dockerfile: node.Dockerfile
+    container_name: elvis-worker2
+    networks:
+      node_network:
+        ipv4_address: 172.28.0.15
+    ports:
+      - "8085:8080"
+    command: ["--config", "/app/configs/worker2.ini"]
+
+  worker3:
+    image: elvis-node:dev
+    build:
+      context: .
+      dockerfile: node.Dockerfile
+    container_name: elvis-worker3
+    networks:
+      node_network:
+        ipv4_address: 172.28.0.16
+    ports:
+      - "8086:8080"
+    command: ["--config", "/app/configs/worker3.ini"]
 
 networks:
   node_network:

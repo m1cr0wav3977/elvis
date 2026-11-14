@@ -54,6 +54,7 @@ class Node:
             self.commands_received += len(orders)
         for order in orders:
             self.order_status_changed(order)
+            self.logger.info("Order %s is processing", order.order_id)
             self.logger.info(
                 "Dry run: would process order %s of kind %s from node %s",
                 order.order_id,
@@ -64,6 +65,7 @@ class Node:
                 self.order_queue.mark_completed(order)
                 self.commands_completed += 1
             self.order_status_changed(order)
+            self.logger.info("Order %s completed (dry run)", order.order_id)
         return len(orders)
 
     def order_status_changed(self, order: Order) -> None:

@@ -74,7 +74,7 @@ completed orders are not returned. Each item includes `order_id`,
 is `{"orders":[]}` when there are no active orders. The GET endpoint requires
 the same configured bearer token as order submission.
 
-Both endpoints require an `Authorization: Bearer <shared-secret>` header.
+Both endpoints require an Authorization header containing the configured bearer token.
 Each receiving node reads the shared token from its `[auth]` config section:
 ```ini
 [auth]
@@ -127,59 +127,12 @@ It covers both node types, API authentication and validation, order queues, and
 the dry-run processing cycle. The following smoke test checks the deployed
 server independently.
 
-## Test the deployed network
+## Current test environments
 
-The instructor's Linux server runs one manager and two workers. Each node
-listens on its own port:
-
-| Config | Role | Port |
-|---|---|---:|
-| `node1.ini` | Manager | 8081 |
-| `node2.ini` | Worker | 8082 |
-| `node3.ini` | Worker | 8083 |
-
-All nodes use the same shared order token in their `[auth]` section:
-
-```ini
-[auth]
-order_token = <shared-lab-token>
-```
-
-The API uses unencrypted HTTP and is intended only for the authorized course
-server and lab.
-
-Run these checks from a shell on the server, replacing the token placeholder
-with the configured value. The status endpoints report each node's role and
-its partial peer view; order queues are local to each node.
-
-```bash
-for PORT in 8081 8082 8083; do
-  curl -i "http://localhost:$PORT/health"
-  curl -i "http://localhost:$PORT/status"
-  curl -i -H 'Authorization: Bearer <shared-lab-token>' \
-    "http://localhost:$PORT/orders"
-done
-```
-
-Submit one dry-run order to the manager and one to a worker:
-
-```bash
-curl -i -X POST http://localhost:8081/orders \
-  -H 'Authorization: Bearer <shared-lab-token>' \
-  -H 'Content-Type: application/json' \
-  -d '{"origin_node_id":"grader","kind":"execute","payload":{"command":"echo","arguments":["hello"]}}'
-
-curl -i -X POST http://localhost:8082/orders \
-  -H 'Authorization: Bearer <shared-lab-token>' \
-  -H 'Content-Type: application/json' \
-  -d '{"origin_node_id":"grader","kind":"http_request","payload":{"method":"GET","url":"https://example.invalid/health"}}'
-```
-
-Each accepted request returns HTTP `202` with an order ID and `pending`
-status. These payloads are descriptions only: commands are not executed and
-HTTP requests are not sent. Nodes process their local queues once per minute,
-so an accepted order may complete and disappear from `GET /orders` before it
-is queried.
+The deployment and six-node demonstration scripts have since been reorganized
+for Project 3. Use the current instructions in [README.md](../README.md#test-environments)
+for the Docker Compose and Stu environments. This section intentionally no
+longer documents the retired three-node deployment.
 
 ## Updated Architecture
 
@@ -195,8 +148,10 @@ is queried.
    | Manager (extends Node)                                       |
    | GET /health, /info, /status                                  |
    | Authenticated GET/POST /orders                               |
+   | POST /orders/dispatch, GET dispatch status                   |
    |                                                              |
    | Local OrderQueue (FIFO) --> 60-second dry-run processor      |
+   | Dispatch records + worker feedback                            |
    | managers[]: partial peer-manager list                         |
    | workers[]: workers overseen by this manager                   |
    +---------------------+----------------------+-----------------+
@@ -215,11 +170,15 @@ is queried.
                                       +---------------------------+
 
    Shared Node base: health/info and order routes, identity, and counters.
-   /orders endpoints require the shared bearer token.
-   Each node owns its queue; orders are not forwarded between nodes.
+   Authenticated order, assignment, peer, and feedback APIs use the shared
+   lab bearer token configured in each node's INI file.
+   Managers forward selected orders to their assigned workers; workers report
+   lifecycle feedback to their manager.
 ```
 
-Orders move locally from pending to processing to completed. The periodic
-processor logs the order description but does not execute commands or send
-HTTP requests. A manager's peer lists describe its partial view; in this
-increment, they do not implement order forwarding or inter-node communication.
+Orders move locally from pending to processing to completed. Managers maintain
+their own dispatch records and pass orders to selected assigned workers.
+Workers report processing and completion status back to their manager. The
+periodic processor logs the order description but does not execute commands or
+send HTTP requests. A manager's peer list remains a partial view and is
+maintained separately from its worker assignments.

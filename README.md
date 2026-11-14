@@ -28,27 +28,27 @@ This project will not workaround NAT and will assume that all nodes are availabl
 
 Requirements: Python 3.11 or newer, Docker, and Docker Compose.
 
-Build the node and start the three-node Docker demo:
+Run the automated six-node development demonstration:
 
 ```bash
-./run.sh
+bash scripts/test-dev.sh
 ```
 
-The demo uses one shared order token for all nodes. If `ELVIS_ORDER_TOKEN` is
-unset or empty, `run.sh` generates a random token and prints it so you can use
-it in local API tests. Treat this generated token as a local-testing
-convenience, not a production secret. To use your own token for repeatable
-testing, set the environment variable before launching:
+`test-dev.sh` builds the Linux binary, starts three managers and three workers
+in Docker Compose, and exercises assignment, manager peer registration,
+dispatch, and worker status feedback. Each node reads the shared token from
+its local INI file's `[auth] order_token` setting. Keep the six local config
+files in `configs/` and use the same token in each; these credential-bearing
+runtime configs are ignored by Git.
 
-```bash
-export ELVIS_ORDER_TOKEN='your-lab-shared-secret'
-./run.sh
-```
+The demonstration leaves the containers running so their output can be
+inspected with `docker compose -f docker-compose-dev.yml logs --follow`.
+Stop them with `docker compose -f docker-compose-dev.yml down`. The `./run.sh`
+entry point builds and starts the same six-node network in the foreground.
 
-For a standalone node, the same secret can be set as `order_token` in that
-node's `[auth]` config section instead. When both are set, a non-empty
-`ELVIS_ORDER_TOKEN` takes precedence. Keep real secrets out of committed config
-files and source control.
+The INI token is a shared lab credential used by nodes and the demonstration
+client. Keep it confined to the isolated project environment and do not reuse
+it for other services.
 
 Build and run only the standalone binary:
 
@@ -60,11 +60,11 @@ Build and run only the standalone binary:
 ### API usage
 
 The application listens on port `8080` inside each container. The Docker demo
-publishes the manager at host port `8081` and its two workers at host ports
-`8082` and `8083`. Every node exposes `GET /health` and `GET /info`. Manager
+publishes managers at host ports `8081`–`8083` and workers at host ports
+`8084`–`8086`. Every node exposes `GET /health` and `GET /info`. Manager
 and worker nodes also expose `GET /status`, which adds their peer tables to the
 base node info. Nodes accept `POST /orders`; each receiving node must have an
-`[auth] order_token` configured or `ELVIS_ORDER_TOKEN` set in its environment.
+`[auth] order_token` configured in its INI file.
 Both `GET /orders` and `POST /orders` require the shared bearer token. The
 POST endpoint validates and enqueues an order; each node automatically drains
 its local queue every 60 seconds in dry-run mode through
@@ -143,7 +143,7 @@ curl http://localhost:8081/status
 curl -X POST http://localhost:8081/workers/assign \
   -H "Authorization: <configured-token>" \
   -H "Content-Type: application/json" \
-  -d '{"workers":["172.28.0.12","172.28.0.13"]}'
+  -d '{"workers":["172.28.0.14","172.28.0.15"]}'
 
 # Dispatch a dry-run order to 50% of the manager's assigned workers
 curl -X POST http://localhost:8081/orders/dispatch \
@@ -152,14 +152,14 @@ curl -X POST http://localhost:8081/orders/dispatch \
   -d '{"kind":"execute","payload":{"command":"echo","arguments":["hello"]},"target":{"type":"percentage","value":50}}'
 
 # Worker node: node info + overseeing manager's IP
-curl http://localhost:8082/status
+curl http://localhost:8084/status
 
 # Active local orders (requires the configured bearer token)
-curl -H "Authorization: Bearer $ELVIS_ORDER_TOKEN" http://localhost:8082/orders
+curl -H "Authorization: <configured-token>" http://localhost:8084/orders
 
 # Submit a sample order once [auth] order_token is configured on the worker
-curl -X POST http://localhost:8082/orders \
-  -H "Authorization: Bearer YOUR_SHARED_ORDER_TOKEN" \
+curl -X POST http://localhost:8084/orders \
+  -H "Authorization: <configured-token>" \
   -H "Content-Type: application/json" \
   -d '{"origin_node_id":"manager-1","kind":"execute","payload":{"command":"echo","arguments":["hello"]}}'
 ```
@@ -213,39 +213,48 @@ The current implementation does not send this request. A successful enqueue
 returns HTTP `202` with the generated or supplied order ID and `"status":
 "pending"`.
 
-To smoke-test the API on all three Compose nodes, start the demo with a shared
-token in the environment:
+### Test environments
+
+The project has two end-to-end demonstrations:
 
 ```bash
-export ELVIS_ORDER_TOKEN='the-same-secret-configured-for-node1'
-./run.sh
+# Local Docker Compose: builds, starts, and tests six nodes
+bash scripts/test-dev.sh
+
+# Stu: test the six nodes after deployment
+./scripts/deploy_to_stu.sh
+export ELVIS_MANAGER1_URL='https://<stu-host>/<manager-1-route>'
+export ELVIS_MANAGER2_URL='https://<stu-host>/<manager-2-route>'
+export ELVIS_MANAGER3_URL='https://<stu-host>/<manager-3-route>'
+export ELVIS_WORKER1_URL='https://<stu-host>/<worker-1-route>'
+export ELVIS_WORKER2_URL='https://<stu-host>/<worker-2-route>'
+export ELVIS_WORKER3_URL='https://<stu-host>/<worker-3-route>'
+bash scripts/test-stu.sh
 ```
 
-In another terminal, export the same token and run:
+The Stu deployment command reads the shared token from
+`configs/manager1.ini` and writes it into each generated node INI. The test
+runner reads that same local INI when authenticating its API calls. Keep the
+token identical in all six local configs.
 
-```bash
-export ELVIS_ORDER_TOKEN='the-same-secret-configured-for-node1'
-bash scripts/test.sh
-unset ELVIS_ORDER_TOKEN
-```
+`test-stu.sh` requires a reachable API URL for each process; the public Stu
+ports or reverse-proxy paths are deployment-specific and are deliberately not
+assumed. `deploy_to_stu.sh` starts the six node processes on server ports
+`8081`–`8086` and writes per-node logs in `~/www/`. Configure firewall or
+reverse-proxy routing so the six URLs reach those processes. The deploy script
+does not stop existing processes; stop the old nodes yourself first. It
+checks that the six ports are free and fails rather than silently starting
+duplicates.
 
-To smoke-test a standalone manager listening on `localhost:8080`, set the
-same configured token and run:
+Both demos use the APIs to assign one worker to each manager, register every
+manager with the other two managers, and dispatch one dry-run order per
+manager. The test runner waits for each worker to report completion. The
+nodes log assignment, topology registration, dispatch, processing, and
+feedback success. Compose output is available through
+`docker compose -f docker-compose-dev.yml logs --follow`; Stu logs are
+`~/www/manager1.log`, `manager2.log`, `manager3.log`, `worker1.log`,
+`worker2.log`, and `worker3.log`.
 
-```bash
-export ELVIS_ORDER_TOKEN='the-manager-order-token'
-bash scripts/test_local_manager.sh
-unset ELVIS_ORDER_TOKEN
-```
-
-Set `ELVIS_MANAGER_URL` to target a different manager URL.
-
-The script displays each request and its response body, HTTP status, and curl
-exit status. It submits a uniquely identified order to each node and then
-requests each node's active queue; it does not assert response contents or
-explicitly trigger processing. A scheduled processing cycle may run while the
-script is executing. It requires `curl` and Bash. Set
-`ELVIS_MANAGER_URL`, `ELVIS_WORKER1_URL`, or `ELVIS_WORKER2_URL` to override
-the corresponding localhost URL. Do not commit the secret in a config file or
-source code. The demo configuration files are copied into the container image
-during build; rebuild the image after editing them.
+The worker processor runs on a 60-second schedule, so the end-to-end script
+may wait for that cycle. Set `ELVIS_TEST_TIMEOUT` (seconds; default `90`) to
+change the completion wait.

@@ -124,6 +124,11 @@ class Manager(Node):
             self.peer_list.add_manager(manager)
         except ValueError:
             return jsonify({"error": "manager peer conflict"}), 409
+        self.logger.info(
+            "Registered peer manager %s at %s",
+            manager.node_id,
+            manager.ip_address,
+        )
         return jsonify({"status": "registered"}), 200
 
     def assign_workers(self):
@@ -216,6 +221,13 @@ class Manager(Node):
             self.peer_list.add_worker(worker)
         except ValueError:
             return "unconfirmed"
+        self.logger.info(
+            "Worker %s at %s assigned to manager %s (%s)",
+            worker.node_id,
+            worker.ip_address,
+            self.node_id,
+            result,
+        )
         return result
 
     def dispatch_order(self):
@@ -319,6 +331,13 @@ class Manager(Node):
                 recipient.worker.node_id,
                 worker_status,
             )
+            self.logger.info(
+                "Order %s dispatch to worker %s at %s: %s",
+                order.order_id,
+                recipient.worker.node_id,
+                recipient.worker.ip_address,
+                worker_status.value,
+            )
 
     def get_dispatch(self, order_id: str):
         auth_error = self._order_authorization_error(
@@ -357,6 +376,12 @@ class Manager(Node):
             return jsonify({"error": "dispatch recipient not found"}), 404
         except ValueError:
             return jsonify({"error": "invalid order status transition"}), 409
+        self.logger.info(
+            "Worker %s reported order %s status %s",
+            data["worker_id"],
+            order_id,
+            current.value,
+        )
         return jsonify({"status": current.value}), 200
 
     def _dispatch_data(self, order_id: str) -> dict:

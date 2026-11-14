@@ -1,6 +1,0 @@
-[node]
-type = manager
-ip = 172.28.0.11
-
-[auth]
-order_token = your_order_token_here

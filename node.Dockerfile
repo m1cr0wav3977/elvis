@@ -6,4 +6,4 @@ COPY build/elvis-node ./elvis-node
 COPY configs/ ./configs/
 
 ENTRYPOINT ["/app/elvis-node"]
-CMD ["--config", "/app/configs/node1.ini"]
+CMD ["--config", "/app/configs/manager1.ini"]
