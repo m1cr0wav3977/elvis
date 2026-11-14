@@ -30,10 +30,32 @@ def fail(message: str) -> NoReturn:
 
 
 def load_token() -> str:
-    config_dir = Path(__file__).resolve().parent / "configs"
-    if not config_dir.is_dir():
-        config_dir = Path(__file__).resolve().parent
-
+    script_dir = Path(__file__).resolve().parent
+    config_dirs = (
+        script_dir / "configs",
+        script_dir.parent / "configs",
+        script_dir,
+    )
+    config_dir = next(
+        (
+            candidate
+            for candidate in config_dirs
+            if all(
+                (candidate / f"{name}.ini").is_file()
+                for name in (
+                    "manager1",
+                    "manager2",
+                    "manager3",
+                    "worker1",
+                    "worker2",
+                    "worker3",
+                )
+            )
+        ),
+        None,
+    )
+    if config_dir is None:
+        fail("Could not find all six node INI files beside the script or in configs/")
     tokens = set()
     for name in (
         "manager1",
