@@ -1,230 +1,154 @@
-# Project 3 Design
+# Project 3: Managers, Workers, and Distributed Orders
 
-## Scope
+## What changed and why
 
-Project 3 will introduce peer-list objects for the existing manager/worker
-architecture. Operators will configure manager peers manually and submit
-workers to managers for assignment. A worker may have only one manager; a
-manager may know up to three other managers and oversee any number of workers,
-subject to available resources.
+Earlier versions defined manager and worker roles and gave each node a local
+order queue, but did not coordinate worker ownership or distribute manager
+orders to workers. Project 3 adds that coordination. An operator can register
+known managers, assign workers through an authenticated claim, and submit an
+order to a manager for delivery to selected workers. Workers report their
+processing lifecycle to their manager.
 
-This is a design for an authorized, isolated lab. Automatic discovery, topology
-negotiation, and automatic repair of disconnected groups are out of scope.
+The design keeps network knowledge intentionally local. A manager tracks the
+workers it directly oversees and a limited set of other managers. A worker
+tracks one assigned manager. Peer records contain node IDs, IP addresses, and
+roles; they do not hold live node objects. Manager peer links are explicitly
+registered and are not automatically reciprocal.
 
-Manager and worker nodes now start with empty peer-list objects. Read
-and mutation operations are implemented and the existing status response
-shapes are preserved. The legacy manager and worker attributes are read-only
-snapshots; mutating a returned list does not update the peer list.
-Workers expose an authenticated `POST /manager/claim` route using the existing
-claim operation. Managers expose `POST /peers/managers` to register a peer
-manager locally and `POST /workers/assign` to request claims from workers.
-Confirmed workers are added to the manager's local peer list.
-Peer membership is not read from configuration or persisted across restarts.
+For now, these requests are open and do not have any real authentication or 
+authorization checks. Project 4 will ensure workers can only accept orders from
+their manager and traffic between nodes will be secured.
 
-## Peer-list objects
-
-Nodes retain their existing class hierarchy: `Manager` and `Worker` extend
-`Node`. Each owns a peer-list object appropriate to its role:
+## Architecture and order flow
 
 ```text
-Node
-  +-- Manager  -- owns --> ManagerPeerList
-  +-- Worker   -- owns --> WorkerPeerList
-
-PeerList
-  +-- ManagerPeerList
-  +-- WorkerPeerList
+                  Operator
+                     |
+                     v
+             +---------------+
+             |    Manager    |<------> partial view of other managers
+             | order +       |
+             | dispatch state|
+             +-------+-------+
+                     | assigns, forwards orders
+                     v
+             +---------------+
+             |    Worker     |
+             | one manager   |
+             +-------+-------+
+                     |
+                     +-------- status feedback to that manager
 ```
 
-`PeerList` defines the common inspection interface. The role-specific
-subclasses enforce their own rules. A peer list represents local state; it
-does not itself send network requests.
+The operator submits orders to a manager. The manager validates and stores the
+order in its own queue, snapshots the assigned workers selected by the target
+(`all` or a percentage), and forwards the same order ID to each selected
+worker. The manager retains per-worker delivery and execution state separately
+from its local order queue. Workers process their local queues and report
+`processing` and `completed` status to the manager that assigned them. The
+feedback API also accepts a `failed` state. Retries reuse an order's saved
+recipient selection and identical order content is handled idempotently.
 
-### ManagerPeerList
+Order payloads remain descriptive. The processor logs dry-run activity and
+does not execute system commands or send HTTP requests. Queues and dispatch
+records are in memory and disappear when a node restarts. The shared lab token
+authenticates possession of a common secret, not a manager's unique identity;
+the design is for an isolated lab and currently does not encrypt HTTP traffic.
 
-Keep separate collections for known peer managers and directly overseen
-workers. Operations include:
+## Classes supporting the architecture
 
-- `add_manager`, `remove_manager`, and `get_managers`.
-- `add_worker`, `remove_worker`, and `get_workers`.
-- Local counts of known managers and overseen workers.
+`Node` remains the common base class. It provides shared HTTP routes, node
+identity and status information, token validation, an `OrderQueue`, and the
+dry-run processing cycle. `Manager` and `Worker` extend it with role-specific
+peer state and routes.
 
-A fourth distinct manager is rejected explicitly rather than silently
-discarded or replacing an existing peer. Adding an identical record is a
-no-op, including when the manager limit is reached; a different record with
-the same node ID raises `ValueError`. Removing a missing ID raises `KeyError`.
-Manager peers are other nodes, not the manager itself.
-Workers in this list are this manager's own workers, not those overseen by
-peer managers.
+| Class | Responsibility in the design |
+|---|---|
+| `Peer` | Validated immutable record of a peer's node ID, IP address, and role |
+| `PeerList` | Common inspection interface for local peer state |
+| `ManagerPeerList` | Separate collections for up to three peer managers and this manager's workers |
+| `WorkerPeerList` | Records at most one manager; claims are atomic and do not replace a different manager |
+| `OrderQueue` | Tracks a node's accepted orders and local lifecycle |
+| `WorkerSelection` | Represents all-workers or percentage-based recipient selection |
+| `OrderDispatch` | Snapshots a manager's selected recipients and their individual states |
+| `OrderDispatchQueue` | Stores and updates manager dispatch records by order ID |
+| `Manager` | Handles operator-facing registration, assignment, dispatch, status queries, and feedback |
+| `Worker` | Accepts manager claims and orders, performs dry-run processing, and reports status |
 
-### WorkerPeerList
+These role-specific components keep the common node behavior in `Node` while
+putting ownership and dispatch policy at the manager layer. Peer-list getters
+return snapshots, and updates pass through validation so callers cannot mutate
+internal collections by editing a returned list. A worker claim operation is
+locked so concurrent managers cannot both claim an unassigned worker.
 
-Store zero or one manager and no worker peers. Operations include
-`get_manager`, `set_manager`, and `clear_manager`. An unassigned worker is
-valid during initialization or reassignment.
+## Distributed behavior and limitations
 
-The local setter explicitly replaces the current value, while the separate
-locked claim operation never overwrites a different existing manager. An
-identical repeat claim reports `already_assigned`; a claim with the same ID
-but conflicting peer data raises `ValueError`. Clearing an already empty
-assignment is a no-op. Reassignment requires an
-explicit operator-controlled process; its network protocol is not yet
-specified.
+Manager peer registration changes only the manager receiving the request.
+Operators must register both ends separately if they want a bidirectional
+link. A manager can know at most three other managers. Workers
+belong to one manager, and a manager records a worker only after the worker
+confirms the claim.
 
-### Access and validation
+Assignment and dispatch involve multiple HTTP operations and are not atomic
+across nodes. Communication failures can therefore leave a result
+`unconfirmed`; that status does not prove whether the remote operation took
+effect. Safe retries, dispatch status queries, and node logs support
+operator-driven reconciliation. Persistence, authenticated per-node identity,
+encrypted transport, automatic discovery, and automatic topology repair remain
+future work.
 
-Getters return immutable snapshots or copies rather than exposing mutable
-internal collections. Changes go through methods that enforce the relevant
-role and capacity rules. If bulk setters are provided, they validate the
-entire input before changing local state.
+## Stu deployment and test
 
-Each immutable `Peer` record holds a node ID, IP address, and role without
-holding a running `Node` object. Peer lists deduplicate identical
-records by node ID and reject conflicting records with the same ID. Peer
-roles are checked against the list in which they are stored. IP addresses
-are validated and normalized; different IDs can share an IP in future
-deployments. The current manager self-check uses its configured IP, which
-assumes unique addresses in this lab. A non-empty configured manager IP must
-be a valid IP address and is normalized for this comparison.
+The Stu deployment script builds the Linux binary and generates six INI files:
+three managers and three workers. Each manager is configured for its assigned
+worker, and each worker can contact its manager for status feedback. The
+script reads the shared token from `configs/manager1.ini` and writes it into
+the generated node configs. It starts six processes on ports `8081`–`8086`
+without stopping previous ones; those ports must be free before deployment.
+Logs are written to `~/www/manager1.log`, `manager2.log`, `manager3.log`,
+`worker1.log`, `worker2.log`, and `worker3.log`.
 
-Node IDs remain strings for compatibility: configured IDs are not required
-to be GUIDs, and automatically generated GUIDs change on restart. Stable
-identity persistence remains to be designed. An address or claimed ID alone
-is not authenticated identity; project 4 can associate a verified credential
-with a peer without placing private keys or shared secrets in the record.
+The deployment script does not stop existing nodes automatically. Stop any
+previous processes manually before redeployment; deployment fails if one of
+the required ports is already occupied. Public Stu URLs depend on the server's
+port or reverse-proxy setup, so configure routing for peer-to-peer calls and
+for API access from the test client.
 
-## Manual manager topology
+Set `ELVIS_MANAGER1_URL`, `ELVIS_MANAGER2_URL`, `ELVIS_MANAGER3_URL`,
+`ELVIS_WORKER1_URL`, `ELVIS_WORKER2_URL`, and `ELVIS_WORKER3_URL` on the test
+client to the six reachable API URLs. Run `bash scripts/test-stu.sh` from the
+local project checkout; it reads the local INIs for the shared token and
+executes the demonstration: assign one worker to each manager, register each
+manager with the other two, dispatch one dry-run order per manager, and wait
+for worker completion feedback. See the [README API reference](../README.md#api-reference)
+for request formats, authentication, and response details.
 
-The operator can manually set up to three other managers for each manager
-through the local API, rather than a configuration file. Three
-neighbors give the operator more options for redundant links, but the limit
-does not guarantee connectivity or prevent isolated clusters. For a simple
-bidirectional topology, configure each relationship on both managers; a
-local update does not automatically update the other manager.
+### Trying an individual route
 
-The operator can register one manager at a time with `POST /peers/managers`,
-using the shared token and the same peer JSON fields as worker claims. A valid
-new or identical existing peer returns `200` and `{"status": "registered"}`.
-Invalid input returns `400`; a self-reference, conflicting ID, or fourth
-manager returns `409`. Invalid authorization returns `401`, and a missing
-token returns `503`. This route only updates local state; it makes no request
-to the peer.
+Use the public URL configured for the node you want to test. `GET /health`
+and `GET /info` do not require authentication. Protected routes require the
+shared token in an HTTP Bearer header. Load the token from the local manager
+INI without printing it, then use the variable in `curl`:
 
-Partial knowledge is not a guarantee that no manager knows the whole network:
-in a small deployment a manager may know all other managers. Larger
-deployments still require deliberate topology planning.
+```bash
+export ELVIS_ORDER_TOKEN="$(
+  python3 -c 'import configparser; c=configparser.ConfigParser(); c.read("configs/manager1.ini"); print(c.get("auth", "order_token"))'
+)"
+export MANAGER1_URL='https://<stu-host>/<manager-1-route>'
 
-## Worker assignment
-
-The operator submits a list of one or more worker addresses to a manager. The
-manager requests assignment from each worker, independently:
-
-1. If a worker has no manager, it records the requesting manager and accepts.
-2. If it already has that same manager, it confirms the existing assignment.
-3. If it has a different manager, it refuses without changing its assignment.
-4. The manager adds the worker to its own list only after confirmed acceptance
-   or confirmation that the same assignment already exists.
-
-The operator receives a separate result for each worker: accepted, already
-assigned to this manager, refused, or unconfirmed because no reliable reply
-was received. A retry of the same claim is safe and does not create duplicate
-entries. An unconfirmed result is not proof of either acceptance or refusal:
-the worker may have accepted before its reply was lost.
-
-The worker's check and claim must be one protected operation so two concurrent
-managers cannot both successfully claim an unassigned worker. The worker's `POST /manager/claim` accepts exactly `node_id`, `ip_address`,
-and `node_type` fields (the role must be `manager`) with the shared bearer
-token. It returns `200` for `accepted` or `already_assigned`, `409` for
-`refused` or conflicting data, `400` for invalid input, `401` for invalid
-authorization, and `503` if no token is configured. The manager-side HTTP
-route independently requests each worker claim, records only confirmed
-assignments, and returns a per-worker result. The request accepts a non-empty
-list of worker IP addresses; the worker's `/info` response provides the worker
-ID used in the manager's peer list.
-
-## Order dispatch planning
-
-Managers expose authenticated `POST /orders/dispatch` for forwarding orders
-to selected workers. Its request includes `kind`, `payload`, and a `target`
-field:
-
-```json
-{"type": "all"}
+curl "$MANAGER1_URL/health"
+curl -H "Authorization: Bearer ${ELVIS_ORDER_TOKEN}" "$MANAGER1_URL/status"
 ```
 
-or:
+For example, submit a dry-run order to a manager:
 
-```json
-{"type": "percentage", "value": 35}
+```bash
+curl -X POST "$MANAGER1_URL/orders/dispatch" \
+  -H "Authorization: Bearer ${ELVIS_ORDER_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"execute","payload":{"command":"echo","arguments":["hello"]},"target":{"type":"all"}}'
 ```
 
-Percentages are integer values from 0 to 100. Selection uses the ceiling of
-the requested percentage of the registered-worker count, so 0% selects no
-workers and any positive percentage selects at least one when workers are
-available. Percentage selection is random. The selected `Peer` records,
-including worker node IDs and contact addresses, are snapshotted before
-forwarding so later membership changes do not alter a dispatch's recipients.
-The manager sets itself as the order origin. It stores the order in its own
-queue and keeps separate in-memory dispatch records keyed by order ID. It
-forwards the order with the same ID to each selected worker and returns each
-worker's ID, address, and delivery status. Retrying the same dispatch uses the
-stored recipients, not a new random selection. A conflicting order or target
-for an already-used order ID is rejected.
-
-The manager exposes authenticated `GET /orders/<order_id>/dispatch` for
-current per-worker results and accepts authenticated worker feedback at
-`POST /orders/<order_id>/feedback`. Feedback includes the worker node ID and
-one of `processing`, `completed`, or `failed`. The manager only updates
-workers selected for that dispatch and rejects invalid state transitions.
-Workers report lifecycle changes only when the order origin matches their
-assigned manager. The worker's `POST /orders` endpoint treats identical order
-retries idempotently and rejects conflicting reuse of an order ID.
-
-The dispatch status model includes `pending`, `accepted`, `refused`,
-`unconfirmed`, `processing`, `completed`, and `failed` states. Orders remain
-dry-run only: `completed` means the worker completed its simulated processing
-cycle, not that it executed an operating-system command. The manager's order
-queue and dispatch records, and workers' order queues, are in-memory and are
-lost on restart.
-
-Updates to two nodes are not atomic. Timeouts, failures, or restarts can leave
-the lists inconsistent; a safe retry and an operator-visible status check can
-help reconcile them. Persistence and a complete reassignment or recovery
-protocol remain design decisions.
-
-## Authentication and lab boundaries
-
-For project 3, use the existing single shared lab secret to protect
-operator-facing and node-to-node assignment operations. A shared secret
-establishes possession of the secret, not the identity or role of the
-requesting node. Consequently, a participant with the secret can impersonate
-a manager; comparing a supplied manager ID or address does not solve this.
-This is a deliberate limitation for an isolated, trusted lab.
-
-The existing HTTP service does not encrypt the token or traffic in transit.
-Keep this design within an authorized isolated environment. Project 4 will
-address per-node credentials and protection of inter-cluster and assignment
-communications.
-
-## Counts, compatibility, and testing
-
-Each peer list can provide local counts. Summing manager peer counts does not
-give a reliable global node count: neighbors can overlap, some may be unknown,
-and observations may be stale. An exact lab count could instead come from a
-separate operator-controlled inventory of unique node IDs; a distributed
-aggregate should be described as an estimate unless completeness and
-deduplication are established.
-
-`/status` exposes manager and worker peer information, retaining the existing
-response shapes. The demo nodes start with empty lists; operators can register
-peer managers and assign workers through the authenticated APIs.
-
-The local peer-list structures, manager registration, worker assignment, and
-worker claim handshake are implemented. Tests cover empty lists, the
-three-manager boundary and rejection of a fourth, duplicate peers, multiple
-workers, snapshot protection, worker manager replacement, and concurrent
-competing claims. Dispatch-planning tests cover percentage boundaries,
-recipient snapshots, and manager queue separation. Future dispatch-route tests
-cover percentage boundaries, recipient snapshots, queue separation, HTTP
-forwarding, and a complete dry-run lifecycle with worker feedback. Follow-up
-work may add persistence, delivery retries, and richer recovery tooling.
+A `401` usually means the header or token is wrong; `503` means that
+node has no token configured. Deployment-specific public routes may require
+proxy paths and may not map directly to the node's internal port.
