@@ -259,7 +259,7 @@ def test_receive_order_rejects_invalid_bodies_without_enqueuing(order_data):
     assert len(worker.order_queue) == 0
 
 
-def test_receive_order_rejects_duplicate_ids():
+def test_receive_order_accepts_identical_retry_without_duplicate_enqueue():
     config = configparser.ConfigParser()
     config["node"] = {"type": "worker"}
     config["auth"] = {"order_token": "test-secret"}
@@ -276,8 +276,34 @@ def test_receive_order_rejects_duplicate_ids():
     assert client.post("/orders", json=order_data, headers=headers).status_code == 202
     response = client.post("/orders", json=order_data, headers=headers)
 
-    assert response.status_code == 400
-    assert response.get_json() == {"error": "invalid order"}
+    assert response.status_code == 200
+    assert response.get_json() == {"order_id": "duplicate", "status": "pending"}
+    assert len(worker.order_queue) == 1
+
+
+def test_receive_order_rejects_conflicting_reuse_of_order_id(monkeypatch):
+    monkeypatch.delenv("ELVIS_ORDER_TOKEN", raising=False)
+    config = configparser.ConfigParser()
+    config["node"] = {"type": "worker"}
+    config["auth"] = {"order_token": "test-secret"}
+    worker = Worker(config)
+    client = worker.app.test_client()
+    headers = {"Authorization": f"Bearer {worker.order_token}"}
+    headers = {"Authorization": "Bearer test-secret"}
+    original = {
+        "origin_node_id": "manager-1",
+        "kind": "execute",
+        "payload": {"command": "echo"},
+        "order_id": "duplicate",
+    }
+    conflicting = {**original, "payload": {"command": "other"}}
+    headers["Authorization"] = f"Bearer {worker.order_token}"
+
+    assert client.post("/orders", json=original, headers=headers).status_code == 202
+    response = client.post("/orders", json=conflicting, headers=headers)
+
+    assert response.status_code == 409
+    assert response.get_json() == {"error": "conflicting order"}
     assert len(worker.order_queue) == 1
 
 

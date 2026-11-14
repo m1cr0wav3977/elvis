@@ -53,6 +53,7 @@ class Node:
             orders = self.order_queue.take_pending_batch()
             self.commands_received += len(orders)
         for order in orders:
+            self.order_status_changed(order)
             self.logger.info(
                 "Dry run: would process order %s of kind %s from node %s",
                 order.order_id,
@@ -62,7 +63,11 @@ class Node:
             with self._order_processing_lock:
                 self.order_queue.mark_completed(order)
                 self.commands_completed += 1
+            self.order_status_changed(order)
         return len(orders)
+
+    def order_status_changed(self, order: Order) -> None:
+        """Hook for subclasses that need to report order lifecycle changes."""
 
     def register_routes(self):
         self.app.add_url_rule(
@@ -119,10 +124,25 @@ class Node:
             return auth_error
 
         data = request.get_json(silent=True)
+        try:
+            order = self._parse_order(data)
+        except ValueError:
+            return jsonify({"error": "invalid order"}), 400
+
+        try:
+            order, inserted = self.order_queue.enqueue_idempotent(order)
+        except ValueError:
+            return jsonify({"error": "conflicting order"}), 409
+
+        status_code = 202 if inserted else 200
+        return jsonify({"order_id": order.order_id, "status": order.status.value}), status_code
+
+    @staticmethod
+    def _parse_order(data: object) -> Order:
         if not isinstance(data, dict):
-            return jsonify({"error": "invalid order"}), 400
+            raise ValueError("Invalid order")
         if set(data) - {"origin_node_id", "kind", "payload", "order_id"}:
-            return jsonify({"error": "invalid order"}), 400
+            raise ValueError("Invalid order")
 
         origin_node_id = data.get("origin_node_id")
         kind_value = data.get("kind")
@@ -138,35 +158,28 @@ class Node:
                 and (not isinstance(order_id, str) or not order_id.strip())
             )
         ):
-            return jsonify({"error": "invalid order"}), 400
+            raise ValueError("Invalid order")
 
         try:
             kind = OrderType(kind_value)
         except ValueError:
-            return jsonify({"error": "invalid order"}), 400
+            raise ValueError("Invalid order") from None
 
-        if not self._valid_order_payload(kind, payload):
-            return jsonify({"error": "invalid order"}), 400
+        if not Node._valid_order_payload(kind, payload):
+            raise ValueError("Invalid order")
 
         if "order_id" in data:
-            order = Order(
+            return Order(
                 origin_node_id=origin_node_id,
                 kind=kind,
                 payload=payload,
-                order_id=order_id
+                order_id=order_id,
             )
-        else:
-            order = Order(
-                origin_node_id=origin_node_id,
-                kind=kind,
-                payload=payload,
-            )
-        try:
-            self.order_queue.enqueue(order)
-        except ValueError:
-            return jsonify({"error": "invalid order"}), 400
-
-        return jsonify({"order_id": order.order_id, "status": order.status.value}), 202
+        return Order(
+            origin_node_id=origin_node_id,
+            kind=kind,
+            payload=payload,
+        )
 
     def _order_authorization_error(
         self, unavailable_message: str, invalid_message: str = "invalid order"

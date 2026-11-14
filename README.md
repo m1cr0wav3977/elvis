@@ -80,17 +80,32 @@ assignment to that manager. Individual results are `accepted`,
 not mean the worker refused, and the same request can be retried safely.
 Existing `[peers]` configuration is no longer used.
 
-The manager-side order-dispatch model is being introduced separately from
-network forwarding. The planned `POST /orders/dispatch` request uses the
-existing order fields plus a `target` selection: `{"type":"all"}` or
+Managers expose authenticated `POST /orders/dispatch`. Its request includes
+`kind`, `payload`, and a `target` selection: `{"type":"all"}` or
 `{"type":"percentage","value":35}`. Percentage values are integers from 0 to
 100; selection rounds up to the nearest whole worker, so 0% selects none.
 Percentage targeting selects workers randomly from a snapshot of the
 manager's registered workers. The manager stores the selected worker records
-and their initial `pending` delivery states separately from its own order
-queue. The planned response and dispatch-status query will expose the order ID
-and per-worker node ID, IP address, and delivery/lifecycle status. The route,
-delivery, and worker progress feedback are not yet implemented.
+and their delivery states separately from its own order queue. The manager
+sets itself as the order origin and forwards the same order ID to each
+selected worker. The response includes the order ID and per-worker ID, IP
+address, and status. Query current results with authenticated
+`GET /orders/<order_id>/dispatch`.
+
+Workers report `processing` and `completed` lifecycle changes to the manager
+through authenticated `POST /orders/<order_id>/feedback`. A worker sends
+feedback only for orders whose origin matches its assigned manager. This
+project still processes orders in dry-run mode; `completed` means the
+simulated processing cycle finished, not that a system command was executed.
+Identical `POST /orders` retries return the existing order status without
+enqueueing duplicate work; reusing an order ID for different content returns
+`409`. These queues and dispatch records are in-memory and do not survive
+restarts.
+
+The manager contacts workers and workers call back to managers using
+`[node] peer_port` when configured; it defaults to `[node] port`, then `8080`.
+Use an address and port reachable from the peer node, and keep the shared-token
+HTTP traffic within the authorized isolated lab.
 
 The manager assignment request body contains a non-empty `workers` array of
 worker IP addresses. Each result in the `results` array contains that address
@@ -129,6 +144,12 @@ curl -X POST http://localhost:8081/workers/assign \
   -H "Authorization: <configured-token>" \
   -H "Content-Type: application/json" \
   -d '{"workers":["172.28.0.12","172.28.0.13"]}'
+
+# Dispatch a dry-run order to 50% of the manager's assigned workers
+curl -X POST http://localhost:8081/orders/dispatch \
+  -H "Authorization: <configured-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"execute","payload":{"command":"echo","arguments":["hello"]},"target":{"type":"percentage","value":50}}'
 
 # Worker node: node info + overseeing manager's IP
 curl http://localhost:8082/status

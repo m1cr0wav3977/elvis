@@ -1,6 +1,6 @@
 """Worker selection and manager-side order dispatch tracking."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from secrets import SystemRandom
 from threading import Lock
@@ -137,6 +137,26 @@ class OrderDispatchQueue:
             self._dispatches[order_id] = dispatch
             return dispatch
 
+    def get_or_create_dispatch(
+        self,
+        order_id: str,
+        selection: WorkerSelection,
+        workers: tuple[Peer, ...],
+    ) -> OrderDispatch:
+        """Return the existing dispatch for a retry or create its snapshot once."""
+        with self._lock:
+            existing = self._dispatches.get(order_id)
+            if existing is not None:
+                if existing.selection != selection:
+                    raise ValueError(f"Dispatch {order_id} has a different target")
+                return existing
+            recipients = tuple(
+                WorkerDispatch(worker) for worker in selection.select(workers)
+            )
+            dispatch = OrderDispatch(order_id, selection, recipients)
+            self._dispatches[order_id] = dispatch
+            return dispatch
+
     def get(self, order_id: str) -> OrderDispatch | None:
         with self._lock:
             return self._dispatches.get(order_id)
@@ -144,6 +164,80 @@ class OrderDispatchQueue:
     def get_dispatches(self) -> tuple[OrderDispatch, ...]:
         with self._lock:
             return tuple(self._dispatches.values())
+
+    def update_worker_status(
+        self,
+        order_id: str,
+        worker_id: str,
+        status: WorkerOrderStatus,
+    ) -> WorkerOrderStatus:
+        """Apply a valid per-worker state transition and return the current state."""
+        transitions = {
+            WorkerOrderStatus.PENDING: {
+                WorkerOrderStatus.ACCEPTED,
+                WorkerOrderStatus.REFUSED,
+                WorkerOrderStatus.UNCONFIRMED,
+                WorkerOrderStatus.PROCESSING,
+                WorkerOrderStatus.COMPLETED,
+                WorkerOrderStatus.FAILED,
+            },
+            WorkerOrderStatus.UNCONFIRMED: {
+                WorkerOrderStatus.ACCEPTED,
+                WorkerOrderStatus.REFUSED,
+                WorkerOrderStatus.UNCONFIRMED,
+                WorkerOrderStatus.PROCESSING,
+                WorkerOrderStatus.COMPLETED,
+                WorkerOrderStatus.FAILED,
+            },
+            WorkerOrderStatus.ACCEPTED: {
+                WorkerOrderStatus.PROCESSING,
+                WorkerOrderStatus.COMPLETED,
+                WorkerOrderStatus.FAILED,
+            },
+            WorkerOrderStatus.PROCESSING: {
+                WorkerOrderStatus.COMPLETED,
+                WorkerOrderStatus.FAILED,
+            },
+            WorkerOrderStatus.REFUSED: set(),
+            WorkerOrderStatus.COMPLETED: set(),
+            WorkerOrderStatus.FAILED: set(),
+        }
+        with self._lock:
+            dispatch = self._dispatches.get(order_id)
+            if dispatch is None:
+                raise KeyError(order_id)
+            recipients = list(dispatch.recipients)
+            for index, recipient in enumerate(recipients):
+                if recipient.worker.node_id != worker_id:
+                    continue
+                current = recipient.status
+                if status is current:
+                    return current
+                if (
+                    current
+                    in {
+                        WorkerOrderStatus.PROCESSING,
+                        WorkerOrderStatus.COMPLETED,
+                        WorkerOrderStatus.FAILED,
+                    }
+                    and status
+                    in {
+                        WorkerOrderStatus.ACCEPTED,
+                        WorkerOrderStatus.UNCONFIRMED,
+                    }
+                ):
+                    return current
+                if status not in transitions[current]:
+                    raise ValueError(
+                        f"Cannot change worker order status from "
+                        f"{current.value} to {status.value}"
+                    )
+                recipients[index] = replace(recipient, status=status)
+                self._dispatches[order_id] = replace(
+                    dispatch, recipients=tuple(recipients)
+                )
+                return status
+            raise KeyError(worker_id)
 
     def __len__(self) -> int:
         with self._lock:

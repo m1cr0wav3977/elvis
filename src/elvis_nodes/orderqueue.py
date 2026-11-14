@@ -20,6 +20,24 @@ class OrderQueue:
             self._orders_by_id[order.order_id] = order
             self._pending.append(order)
 
+    def enqueue_idempotent(self, order: Order) -> tuple[Order, bool]:
+        """Enqueue once, accepting a repeat only when its logical order matches."""
+        with self._lock:
+            existing = self._orders_by_id.get(order.order_id)
+            if existing is not None:
+                if (
+                    existing.origin_node_id != order.origin_node_id
+                    or existing.kind is not order.kind
+                    or existing.payload != order.payload
+                ):
+                    raise ValueError(
+                        f"Order {order.order_id} conflicts with an existing order"
+                    )
+                return existing, False
+            self._orders_by_id[order.order_id] = order
+            self._pending.append(order)
+            return order, True
+
     def take_next(self) -> Order | None:
         with self._lock:
             if not self._pending:

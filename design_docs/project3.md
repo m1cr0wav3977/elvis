@@ -8,9 +8,8 @@ workers to managers for assignment. A worker may have only one manager; a
 manager may know up to three other managers and oversee any number of workers,
 subject to available resources.
 
-This is a design for an authorized, isolated lab, not a description of
-implemented behavior. Automatic discovery, topology negotiation, and automatic
-repair of disconnected groups are out of scope.
+This is a design for an authorized, isolated lab. Automatic discovery, topology
+negotiation, and automatic repair of disconnected groups are out of scope.
 
 Manager and worker nodes now start with empty peer-list objects. Read
 and mutation operations are implemented and the existing status response
@@ -145,9 +144,9 @@ ID used in the manager's peer list.
 
 ## Order dispatch planning
 
-Order forwarding and worker lifecycle feedback are a later implementation
-step. The planned `POST /orders/dispatch` request adds a `target` field to the
-existing order envelope:
+Managers expose authenticated `POST /orders/dispatch` for forwarding orders
+to selected workers. Its request includes `kind`, `payload`, and a `target`
+field:
 
 ```json
 {"type": "all"}
@@ -165,17 +164,28 @@ workers and any positive percentage selects at least one when workers are
 available. Percentage selection is random. The selected `Peer` records,
 including worker node IDs and contact addresses, are snapshotted before
 forwarding so later membership changes do not alter a dispatch's recipients.
-The manager's existing order queue remains responsible for its own order;
-separate in-memory dispatch records are keyed by that order ID and start each
-selected worker at `pending`.
+The manager sets itself as the order origin. It stores the order in its own
+queue and keeps separate in-memory dispatch records keyed by order ID. It
+forwards the order with the same ID to each selected worker and returns each
+worker's ID, address, and delivery status. Retrying the same dispatch uses the
+stored recipients, not a new random selection. A conflicting order or target
+for an already-used order ID is rejected.
 
-The dispatch status model reserves `accepted`, `refused`, `unconfirmed`,
-`processing`, `completed`, and `failed` worker states. These states are not
-updated by this planning implementation: forwarding and authenticated worker
-feedback are still to be implemented. Both the order queue and dispatch
-records are in-memory and are lost on restart. The planned response and
-dispatch-status query will expose the order ID and each worker's ID, address,
-and current state.
+The manager exposes authenticated `GET /orders/<order_id>/dispatch` for
+current per-worker results and accepts authenticated worker feedback at
+`POST /orders/<order_id>/feedback`. Feedback includes the worker node ID and
+one of `processing`, `completed`, or `failed`. The manager only updates
+workers selected for that dispatch and rejects invalid state transitions.
+Workers report lifecycle changes only when the order origin matches their
+assigned manager. The worker's `POST /orders` endpoint treats identical order
+retries idempotently and rejects conflicting reuse of an order ID.
+
+The dispatch status model includes `pending`, `accepted`, `refused`,
+`unconfirmed`, `processing`, `completed`, and `failed` states. Orders remain
+dry-run only: `completed` means the worker completed its simulated processing
+cycle, not that it executed an operating-system command. The manager's order
+queue and dispatch records, and workers' order queues, are in-memory and are
+lost on restart.
 
 Updates to two nodes are not atomic. Timeouts, failures, or restarts can leave
 the lists inconsistent; a safe retry and an operator-visible status check can
@@ -215,5 +225,6 @@ three-manager boundary and rejection of a fourth, duplicate peers, multiple
 workers, snapshot protection, worker manager replacement, and concurrent
 competing claims. Dispatch-planning tests cover percentage boundaries,
 recipient snapshots, and manager queue separation. Future dispatch-route tests
-should cover partial delivery results, unconfirmed requests, retries, and
-worker lifecycle feedback.
+cover percentage boundaries, recipient snapshots, queue separation, HTTP
+forwarding, and a complete dry-run lifecycle with worker feedback. Follow-up
+work may add persistence, delivery retries, and richer recovery tooling.

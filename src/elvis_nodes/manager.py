@@ -7,9 +7,14 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from flask import jsonify, request
 
-from elvis_nodes.dispatch import OrderDispatch, OrderDispatchQueue, WorkerSelection
+from elvis_nodes.dispatch import (
+    OrderDispatch,
+    OrderDispatchQueue,
+    WorkerOrderStatus,
+    WorkerSelection,
+)
 from elvis_nodes.node import Node
-from elvis_nodes.order import Order
+from elvis_nodes.order import JSONValue, Order
 from elvis_nodes.peer import Peer
 from elvis_nodes.peer_list import ManagerPeerList
 
@@ -77,6 +82,21 @@ class Manager(Node):
         self.app.add_url_rule(
             "/workers/assign",
             view_func=self.assign_workers,
+            methods=["POST"]
+        )
+        self.app.add_url_rule(
+            "/orders/dispatch",
+            view_func=self.dispatch_order,
+            methods=["POST"]
+        )
+        self.app.add_url_rule(
+            "/orders/<order_id>/dispatch",
+            view_func=self.get_dispatch,
+            methods=["GET"]
+        )
+        self.app.add_url_rule(
+            "/orders/<order_id>/feedback",
+            view_func=self.receive_order_feedback,
             methods=["POST"]
         )
 
@@ -198,11 +218,171 @@ class Manager(Node):
             return "unconfirmed"
         return result
 
+    def dispatch_order(self):
+        auth_error = self._order_authorization_error(
+            "order dispatch unavailable", "invalid authorization"
+        )
+        if auth_error is not None:
+            return auth_error
+
+        data = request.get_json(silent=True)
+        if (
+            not isinstance(data, dict)
+            or set(data) - {
+                "origin_node_id",
+                "kind",
+                "payload",
+                "order_id",
+                "target",
+            }
+            or not {"kind", "payload", "target"} <= set(data)
+            or (
+                "origin_node_id" in data
+                and data["origin_node_id"] != self.node_id
+            )
+        ):
+            return jsonify({"error": "invalid order dispatch"}), 400
+        try:
+            selection = WorkerSelection.from_data(data["target"])
+            order_data = {
+                "origin_node_id": self.node_id,
+                "kind": data["kind"],
+                "payload": data["payload"],
+            }
+            if "order_id" in data:
+                order_data["order_id"] = data["order_id"]
+            order = self._parse_order(order_data)
+        except ValueError:
+            return jsonify({"error": "invalid order dispatch"}), 400
+
+        try:
+            queued_order, _ = self.order_queue.enqueue_idempotent(order)
+        except ValueError:
+            return jsonify({"error": "conflicting order"}), 409
+
+        try:
+            dispatch = self.dispatch_queue.get_or_create_dispatch(
+                queued_order.order_id,
+                selection,
+                self.peer_list.get_workers(),
+            )
+        except ValueError:
+            return jsonify({"error": "conflicting dispatch"}), 409
+
+        self._forward_order(queued_order, dispatch)
+        return jsonify(self._dispatch_data(dispatch.order_id)), 202
+
+    def _forward_order(self, order: Order, dispatch: OrderDispatch) -> None:
+        for recipient in dispatch.recipients:
+            if recipient.status not in {
+                WorkerOrderStatus.PENDING,
+                WorkerOrderStatus.UNCONFIRMED,
+            }:
+                continue
+            try:
+                status, response = self._request_worker(
+                    recipient.worker.ip_address,
+                    "/orders",
+                    {
+                        "origin_node_id": order.origin_node_id,
+                        "order_id": order.order_id,
+                        "kind": order.kind.value,
+                        "payload": order.payload,
+                    },
+                )
+            except (OSError, HTTPException):
+                self.dispatch_queue.update_worker_status(
+                    order.order_id,
+                    recipient.worker.node_id,
+                    WorkerOrderStatus.UNCONFIRMED,
+                )
+                continue
+
+            if (
+                status in {200, 202}
+                and isinstance(response, dict)
+                and response.get("order_id") == order.order_id
+                and isinstance(response.get("status"), str)
+                and response.get("status") in {"pending", "processing", "completed"}
+            ):
+                worker_status = {
+                    "pending": WorkerOrderStatus.ACCEPTED,
+                    "processing": WorkerOrderStatus.PROCESSING,
+                    "completed": WorkerOrderStatus.COMPLETED,
+                }[response["status"]]
+            elif 400 <= status < 500 and status != 503:
+                worker_status = WorkerOrderStatus.REFUSED
+            else:
+                worker_status = WorkerOrderStatus.UNCONFIRMED
+            self.dispatch_queue.update_worker_status(
+                order.order_id,
+                recipient.worker.node_id,
+                worker_status,
+            )
+
+    def get_dispatch(self, order_id: str):
+        auth_error = self._order_authorization_error(
+            "dispatch listing unavailable", "invalid authorization"
+        )
+        if auth_error is not None:
+            return auth_error
+        dispatch = self.dispatch_queue.get(order_id)
+        if dispatch is None:
+            return jsonify({"error": "dispatch not found"}), 404
+        return jsonify(self._dispatch_data(order_id)), 200
+
+    def receive_order_feedback(self, order_id: str):
+        auth_error = self._order_authorization_error(
+            "order feedback unavailable", "invalid authorization"
+        )
+        if auth_error is not None:
+            return auth_error
+
+        data = request.get_json(silent=True)
+        if (
+            not isinstance(data, dict)
+            or set(data) != {"worker_id", "status"}
+            or not isinstance(data["worker_id"], str)
+            or not data["worker_id"].strip()
+            or not isinstance(data["status"], str)
+            or data["status"] not in {"processing", "completed", "failed"}
+        ):
+            return jsonify({"error": "invalid order feedback"}), 400
+        try:
+            status = WorkerOrderStatus(data["status"])
+            current = self.dispatch_queue.update_worker_status(
+                order_id, data["worker_id"], status
+            )
+        except KeyError:
+            return jsonify({"error": "dispatch recipient not found"}), 404
+        except ValueError:
+            return jsonify({"error": "invalid order status transition"}), 409
+        return jsonify({"status": current.value}), 200
+
+    def _dispatch_data(self, order_id: str) -> dict:
+        dispatch = self.dispatch_queue.get(order_id)
+        if dispatch is None:
+            raise RuntimeError(f"Dispatch {order_id} disappeared during response")
+        return {
+            "order_id": dispatch.order_id,
+            "target": dispatch.selection.to_data(),
+            "workers": [
+                {
+                    "node_id": recipient.worker.node_id,
+                    "ip_address": recipient.worker.ip_address,
+                    "status": recipient.status.value,
+                }
+                for recipient in dispatch.recipients
+            ],
+        }
+
     def _request_worker(
-        self, address: str, path: str, payload: dict[str, str] | None = None
+        self, address: str, path: str, payload: dict[str, JSONValue] | None = None
     ) -> tuple[int, object | None]:
         host = f"[{address}]" if ":" in address else address
-        port = self.config["node"].getint("port", 8080)
+        port = self.config["node"].getint(
+            "peer_port", self.config["node"].getint("port", 8080)
+        )
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
         worker_request = Request(
             f"http://{host}:{port}{path}",
