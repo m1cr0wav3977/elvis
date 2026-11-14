@@ -64,14 +64,6 @@ class Node:
                 self.commands_completed += 1
         return len(orders)
 
-    @staticmethod
-    def parse_peer_list(config: configparser.ConfigParser, key: str) -> list[str]:
-        # Primitive peer table: a static, comma-separated list read from the [peers] config section.
-        if not config.has_section("peers"):
-            return []
-        raw = config["peers"].get(key, "")
-        return [ip.strip() for ip in raw.split(",") if ip.strip()]
-
     def register_routes(self):
         self.app.add_url_rule(
             "/health",

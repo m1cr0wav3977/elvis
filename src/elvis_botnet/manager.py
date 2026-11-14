@@ -3,6 +3,7 @@ import configparser
 from flask import jsonify
 
 from elvis_botnet.node import Node
+from elvis_botnet.peer_list import ManagerPeerList
 
 
 class Manager(Node):
@@ -10,24 +11,28 @@ class Manager(Node):
 
     A manager is the herder's point of contact: it accepts commands from a
     human operator and coordinates a set of workers, but does not perform
-    actions itself so its presence stays hidden. It keeps two primitive
-    peer tables (see README "Architecture"):
+    actions itself. It keeps two peer collections:
 
-    - ``managers``: IPs of *some* other manager nodes (never the full
-      botnet, so no single node has complete membership knowledge).
+    - ``managers``: IPs of up to three other manager nodes.
     - ``workers``: IPs of the worker nodes this manager directly oversees.
-
-    Both lists are read from the ``[peers]`` section of the node's config.
     """
 
     node_type = "manager"
 
     def __init__(self, config: configparser.ConfigParser) -> None:
-        # Peer managers and overseen workers, tracked separately per the design doc.
-        self.managers = self.parse_peer_list(config, "managers")
-        self.workers = self.parse_peer_list(config, "workers")
+        self.peer_list = ManagerPeerList(
+            own_address=config["node"].get("ip", ""),
+        )
         super().__init__(config)
         self.logger.info("Manager node initialized.")
+
+    @property
+    def managers(self) -> list[str]:
+        return [peer.ip_address for peer in self.peer_list.get_managers()]
+
+    @property
+    def workers(self) -> list[str]:
+        return [peer.ip_address for peer in self.peer_list.get_workers()]
 
     def register_routes(self):
         super().register_routes()

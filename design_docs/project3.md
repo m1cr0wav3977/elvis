@@ -12,9 +12,13 @@ This is a design for an authorized, isolated lab, not a description of
 implemented behavior. Automatic discovery, topology negotiation, and automatic
 repair of disconnected groups are out of scope.
 
-The `peer_list.py` module contains class and method skeletons only. Their
-operations are not implemented or connected to nodes yet; the existing peer
-configuration and status routes remain unchanged.
+Manager and worker nodes now start with empty peer-list objects. Read
+operations are implemented and the existing status response shapes are
+preserved. The legacy manager and worker attributes are read-only snapshots;
+mutating a returned list does not update the peer list. Mutation and worker
+claim operations remain unimplemented; peer-management and assignment routes
+have not been added, so nodes cannot yet be connected through the application.
+Peer membership is not read from configuration or persisted across restarts.
 
 ## Peer-list objects
 
@@ -70,14 +74,24 @@ internal collections. Changes go through methods that enforce the relevant
 role and capacity rules. If bulk setters are provided, they validate the
 entire input before changing local state.
 
-Initially, peer addresses can remain strings, consistent with the current
-configuration. If more information becomes necessary, a peer record can
-hold an ID, address, role, and last-observed time without storing a running
-`Node` object. An address or claimed ID alone is not authenticated identity.
+Each immutable `Peer` record holds a node ID, IP address, and role without
+holding a running `Node` object. Initial peer lists deduplicate identical
+records by node ID and reject conflicting records with the same ID. Peer
+roles are checked against the list in which they are stored. IP addresses
+are validated and normalized; different IDs can share an IP in future
+deployments. The current manager self-check uses its configured IP, which
+assumes unique addresses in this lab.
+
+Node IDs remain strings for compatibility: configured IDs are not required
+to be GUIDs, and automatically generated GUIDs change on restart. Stable
+identity persistence remains to be designed. An address or claimed ID alone
+is not authenticated identity; project 4 can associate a verified credential
+with a peer without placing private keys or shared secrets in the record.
 
 ## Manual manager topology
 
-The operator configures up to three other managers for each manager. Three
+The operator will manually set up to three other managers for each manager
+through a future API, rather than a configuration file. Three
 neighbors give the operator more options for redundant links, but the limit
 does not guarantee connectivity or prevent isolated clusters. For a simple
 bidirectional topology, configure each relationship on both managers; a
@@ -138,9 +152,10 @@ separate operator-controlled inventory of unique node IDs; a distributed
 aggregate should be described as an estimate unless completeness and
 deduplication are established.
 
-The current configuration supplies manager and worker addresses, and
-`/status` exposes manager and worker peer information. Preserve those
-response shapes when introducing the new objects.
+`/status` exposes manager and worker peer information, retaining the existing
+response shapes. Until the future management APIs exist, the demo nodes start
+with empty lists. Demo and test scripts can later initialize the lab topology
+through those APIs.
 
 Implement and test local peer-list structures first, followed by the
 assignment routes and handshake. Tests should cover empty lists, the

@@ -66,6 +66,10 @@ POST endpoint validates and enqueues an order; each node automatically drains
 its local queue every 60 seconds in dry-run mode through
 `Node.process_pending_orders()`.
 
+Peer lists currently start empty. Peer-management and worker-assignment APIs
+are planned but not yet implemented, so the demo does not initialize peer
+relationships. Existing `[peers]` configuration is no longer used.
+
 ```bash
 # Base info shared by all nodes
 curl http://localhost:8081/health
