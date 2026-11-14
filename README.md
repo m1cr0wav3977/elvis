@@ -1,8 +1,12 @@
-# elvis-botnet
+# Elvis Distributed Node Network
 
 ## Overview
 
-Elvis-Botnet is a for education only Peer-to-Peer botnet for a class for my masters degree, CS610 Networking and Security. This code will not have any malicious function. At project completion, it will have the ability for nodes to run and manage communications among one another in a peer to peer fashion. I have a strong interest in the actions of threat intelliegence groups and government agencies to take down malicious botnets. What better way to learn how they work than to build one?
+Elvis is an educational peer-to-peer node network developed for a master's-level
+CS610 Networking and Security course. The project demonstrates how nodes
+communicate and coordinate in a distributed system, with a manager/worker
+architecture and partial peer views. Its focus is on benign networking
+demonstrations and defensive research.
 
 The project will be submitted in 4 installments:
 

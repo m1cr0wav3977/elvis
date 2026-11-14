@@ -1,19 +1,18 @@
 # Deliverable 1 Design
 
-A peer-to-peer botnet is an interesting engineering challenge because it needs
-sufficient mechanisms to act in a distributed manner. A herder (botnet
-operator) needs a way to issue orders to the botnet. The botnet needs to
-distribute messages without looping, perform tasks, and report completion. A
-good botnet would not need a bootstrap node list (often the downfall of actual
-threat-actor botnets) and instead would have a distributed means of keeping
-track of nodes.
+A peer-to-peer node network is an interesting engineering challenge because it
+needs sufficient mechanisms to act in a distributed manner. An operator needs
+a way to issue instructions to the network. Nodes need to distribute messages
+without looping, perform tasks, and report completion. A resilient network
+should not depend on a centralized bootstrap node list; instead, it should
+have a distributed means of keeping track of nodes.
 
 The design uses a manager/worker pattern. Manager and Worker are child classes
 of Node. Node incorporates functionality common to all nodes: an API,
 a health-check route, a tracker for received and completed commands, and basic
 node information such as IP address, hostname, and system details.
 
-Herders can interact with manager nodes to issue commands to the botnet.
+Operators can interact with manager nodes to issue commands to the network.
 Managers maintain a partial list of other managers and a list of their own
 workers. One manager oversees one set of workers but does not know another
 manager's workers. Managers handle communication and connectivity but do not

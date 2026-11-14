@@ -4,8 +4,8 @@ from threading import Barrier
 
 import pytest
 
-from elvis_botnet.peer import Peer
-from elvis_botnet.peer_list import ManagerPeerList, PeerList, WorkerPeerList
+from elvis_nodes.peer import Peer
+from elvis_nodes.peer_list import ManagerPeerList, PeerList, WorkerPeerList
 
 
 MANAGER = Peer("manager-2", "192.0.2.2", "manager")

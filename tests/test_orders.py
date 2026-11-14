@@ -3,10 +3,10 @@ from threading import Event
 
 import pytest
 
-from elvis_botnet.manager import Manager
-from elvis_botnet.main import process_orders_periodically
-from elvis_botnet.order import Order, OrderStatus, OrderType
-from elvis_botnet.worker import Worker
+from elvis_nodes.manager import Manager
+from elvis_nodes.main import process_orders_periodically
+from elvis_nodes.order import Order, OrderStatus, OrderType
+from elvis_nodes.worker import Worker
 
 
 def make_worker() -> Worker:

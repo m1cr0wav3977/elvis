@@ -11,8 +11,8 @@ from urllib.parse import urlsplit
 
 from flask import Flask, jsonify, request
 
-from elvis_botnet.order import JSONValue, Order, OrderType
-from elvis_botnet.orderqueue import OrderQueue
+from elvis_nodes.order import JSONValue, Order, OrderType
+from elvis_nodes.orderqueue import OrderQueue
 
 
 class Node:

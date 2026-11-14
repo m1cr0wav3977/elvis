@@ -2,7 +2,7 @@
 from collections import deque
 from threading import Lock
 
-from elvis_botnet.order import Order, OrderStatus
+from elvis_nodes.order import Order, OrderStatus
 
 
 class OrderQueue:

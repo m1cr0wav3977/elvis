@@ -2,9 +2,9 @@ import configparser
 
 from flask import jsonify, request
 
-from elvis_botnet.node import Node
-from elvis_botnet.peer import Peer
-from elvis_botnet.peer_list import WorkerPeerList
+from elvis_nodes.node import Node
+from elvis_nodes.peer import Peer
+from elvis_nodes.peer_list import WorkerPeerList
 
 
 class Worker(Node):

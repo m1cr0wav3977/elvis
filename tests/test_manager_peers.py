@@ -2,9 +2,9 @@ import configparser
 
 import pytest
 
-from elvis_botnet.manager import Manager
-from elvis_botnet.peer import Peer
-from elvis_botnet.worker import Worker
+from elvis_nodes.manager import Manager
+from elvis_nodes.peer import Peer
+from elvis_nodes.worker import Worker
 
 
 HEADERS = {"Authorization": "Bearer test-secret"}

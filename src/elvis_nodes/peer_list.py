@@ -6,7 +6,7 @@ from ipaddress import ip_address
 from threading import Lock
 from typing import Literal
 
-from elvis_botnet.peer import Peer
+from elvis_nodes.peer import Peer
 
 
 class PeerList(ABC):

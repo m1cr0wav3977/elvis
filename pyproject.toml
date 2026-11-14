@@ -1,12 +1,12 @@
 [project]
-name = "elvis-botnet"
+name = "elvis-nodes"
 version = "0.1.0"
 description = "Educational P2P networking/messaging demo (node.py / main.py)"
 requires-python = ">=3.11"
 dependencies = []
 
 [project.scripts]
-elvis-node = "elvis_botnet.main:main"
+elvis-node = "elvis_nodes.main:main"
 
 [build-system]
 requires = ["setuptools>=68"]

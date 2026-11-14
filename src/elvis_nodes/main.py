@@ -3,7 +3,7 @@ import configparser
 import logging
 from threading import Event, Thread
 
-from elvis_botnet.node import Node
+from elvis_nodes.node import Node
 
 
 def process_orders_periodically(
@@ -16,7 +16,7 @@ def process_orders_periodically(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run an elvis-botnet node.")
+    parser = argparse.ArgumentParser(description="Run an Elvis network node.")
     parser.add_argument(
         "--config",
         default="config.ini",
@@ -37,10 +37,10 @@ def main() -> None:
     config.read(args.config)
 
     if config["node"]["type"] == "manager":
-        from elvis_botnet.manager import Manager
+        from elvis_nodes.manager import Manager
         node = Manager(config)
     elif config["node"]["type"] == "worker":
-        from elvis_botnet.worker import Worker
+        from elvis_nodes.worker import Worker
         node = Worker(config)
     else:
         logging.error("Invalid node type specified in %s", args.config)

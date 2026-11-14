@@ -21,7 +21,7 @@ build:
     - apt-get update
     - apt-get install -y --no-install-recommends binutils
     - pip install -q -r requirements.txt -r scripts/requirements-build.txt
-    - pyinstaller --onefile --name elvis-node --distpath build --workpath .pyinstaller --specpath .pyinstaller src/elvis_botnet/main.py
+    - pyinstaller --onefile --name elvis-node --distpath build --workpath .pyinstaller --specpath .pyinstaller src/elvis_nodes/main.py
   artifacts:
     paths:
       - build/elvis-node

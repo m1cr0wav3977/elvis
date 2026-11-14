@@ -3,10 +3,10 @@ import uuid
 
 import pytest
 
-from elvis_botnet.manager import Manager
-from elvis_botnet.peer import Peer
-from elvis_botnet.peer_list import ManagerPeerList, WorkerPeerList
-from elvis_botnet.worker import Worker
+from elvis_nodes.manager import Manager
+from elvis_nodes.peer import Peer
+from elvis_nodes.peer_list import ManagerPeerList, WorkerPeerList
+from elvis_nodes.worker import Worker
 
 
 def make_config(node_type: str) -> configparser.ConfigParser:
