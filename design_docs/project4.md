@@ -22,6 +22,35 @@ authentication. Missing, invalid, or duplicate credentials fail closed.
 Malformed or incomplete authentication configuration prevents node startup;
 protected routes return `503` when authentication is not configured.
 
+### Provisioned trust
+
+The following shows one generated manager/worker pair. Token names are
+placeholders, not actual credentials. Each node stores its own sender token
+and the tokens it trusts for incoming requests.
+
+```text
+                         Lab provisioning
+                                |
+             +------------------+------------------+
+             |                  |                  |
+             v                  v                  v
+   +----------------+  +-------------------+  +-------------------+
+   | Operator       |  | Manager config    |  | Worker config     |
+   | credential     |  |                   |  |                   |
+   | operator token |  | own: manager token|  | own: worker token |
+   +----------------+  | trusts: operator  |  | trusts: operator  |
+                       |   and worker      |  |   and manager     |
+                       |   tokens          |  |   tokens          |
+                       +-------------------+  | approved: manager |
+                                              |   ID              |
+                                              +-------------------+
+```
+
+These are preconfigured token copies, not a runtime token exchange or an
+assignment. The manager and worker use distinct tokens. An operator token is
+trusted by both nodes, but authorization still depends on the route and
+caller's role.
+
 ## Authorization
 
 | Route | Authorized sender |
@@ -40,6 +69,86 @@ without permission receives `403`. Unknown dispatches or recipients may
 return `404`. The worker claim remains atomic, and an identical retry is
 idempotent. Assignment and dispatch state remain in memory; after restart,
 only the configured approved manager can claim the worker again.
+
+### Worker registration
+
+This sequence shows an operator assigning one worker to a manager:
+
+```text
+   Operator                 Manager                    Worker
+      |                        |                          |
+      |-- POST /workers/assign>|                          |
+      |   + operator token     |                          |
+      |                        |-- authenticate operator  |
+      |<-- 401 or 403 ---------|   (if unauthorized; stop)|
+      |                        |                          |
+      |                        |-- GET /info (no token) ->|
+      |                        |<-- worker ID and info ---|
+      |                        |                          |
+      |                        |-- check worker ID trust  |
+      |<-- 200: refused -------|   (if not trusted; stop) |
+      |                        |                          |
+      |                        |-- POST /manager/claim -->|
+      |                        |   + manager token and ID |
+      |                        |                          |-- check token,
+      |                        |                          |   approved manager
+      |                        |                          |   and claimed ID
+      |                        |<-- claim result ---------|
+      |                        |                          |
+      |                        |-- record worker only     |
+      |                        |   after confirmation     |
+      |<-- 200: result --------|                          |
+```
+
+The worker's `/info` response is public: the manager checks its claimed ID
+against its trust configuration, but that response does not authenticate
+the worker. The worker authenticates the manager's claim using the manager's
+bearer token. A `403` or a refused `409` claim produces a `refused` result;
+an invalid-token `401`, connection failure, or other unusable response
+produces `unconfirmed`. Failure to obtain usable worker information is also
+`unconfirmed`. An unconfirmed result does not prove that the worker failed to
+record the claim.
+
+### Order delivery and feedback
+
+After assignment, the successful dispatch flow uses the sender's own token
+at each hop:
+
+```text
+   Operator                 Manager                    Worker
+      |                        |                          |
+      |  POST /orders/dispatch |                          |
+      |-- operator token ----->|                          |
+      |                        |-- authenticate operator  |
+      |                        |   and select worker      |
+      |                        |                          |
+      |                        |-- POST /orders --------->|
+      |                        |   + manager token and    |
+      |                        |     origin_node_id       |
+      |                        |                          |-- verify approved
+      |                        |                          |   and assigned manager
+      |                        |                          |   and origin ID
+      |                        |<-- 202 accepted ---------|
+      |<-- 202: delivery ------|                          |
+      |       status           |                          |
+      |                        |                          |
+      |                        |<-------------------------|
+      |                        |  POST /orders/ID/feedback|
+      |                        |  + worker token, worker_id
+      |                        |                          |
+      |                        |-- verify worker identity,|
+      |                        |   assignment and selection
+      |                        |-- 200 status recorded -->|
+      |                        |                          |
+      |  GET /orders/ID/dispatch                          |
+      |-- operator token ----->|                          |
+      |<-- current status -----|                          |
+```
+
+The worker reports processing and completion (or failure) separately. A
+dispatch response describes delivery, not necessarily completed work. The
+operator token is not forwarded to the worker; the manager uses its own
+token.
 
 ## Provisioning and deployment
 
