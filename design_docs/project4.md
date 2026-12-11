@@ -53,8 +53,8 @@ Locally, run:
 `run.sh` creates the six node configurations and operator credential in
 `.elvis-lab/` automatically if absent, or validates and reuses the existing
 credentials. The directory is private, files have mode `0600`, and Git and
-the Docker build context exclude them. Existing `configs/` files are left
-untouched. `run.sh` recreates the containers, copies only the matching node
+the Docker build context exclude them. Legacy `configs/` files are unused and
+left untouched. `run.sh` recreates the containers, copies only the matching node
 configuration into each one, starts the nodes, and waits for readiness;
 `test-dev.sh` only tests the running nodes. Credentials are not baked into the
 image, but Docker administrators can access the copied configurations.

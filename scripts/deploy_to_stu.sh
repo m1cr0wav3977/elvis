@@ -3,10 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REMOTE_HOST="${ELVIS_STU_SSH_TARGET:-dicesajm@stu.cs.jmu.edu}"
-if [[ "${1:-}" == "--force" && $# -eq 1 ]]; then
-    : # Kept for compatibility; stopped deployments can be replaced without it.
-elif [[ $# -ne 0 ]]; then
-    printf 'Usage: %s [--force]\n' "$0" >&2
+if [[ $# -ne 0 ]]; then
+    printf 'Usage: %s\n' "$0" >&2
     exit 2
 fi
 

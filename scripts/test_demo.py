@@ -44,24 +44,7 @@ def fail(message: str) -> NoReturn:
 
 
 def config_directory() -> Path:
-    script_dir = Path(__file__).resolve().parent
-    config_dirs = (
-        script_dir.parent / ".elvis-lab",
-        script_dir / "configs",
-        script_dir.parent / "configs",
-        script_dir,
-    )
-    config_dir = next(
-        (
-            candidate
-            for candidate in config_dirs
-            if (candidate / "operator.ini").is_file()
-        ),
-        None,
-    )
-    if config_dir is None:
-        fail("Could not find operator.ini beside the script or in configs/")
-    return config_dir
+    return Path(__file__).resolve().parent.parent / ".elvis-lab"
 
 
 def load_token(config_dir: Path) -> str:

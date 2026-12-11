@@ -86,6 +86,17 @@ def deploy(deployment):
     )
 
 
+def test_deploy_rejects_obsolete_force_option(deployment):
+    root, _, env = deployment
+    result = subprocess.run(
+        ["bash", str(root / "scripts/deploy_to_stu.sh"), "--force"],
+        env=env, text=True, capture_output=True,
+    )
+    assert result.returncode != 0
+    assert "Usage:" in result.stderr
+    assert not (root / "scripts/ensured").exists()
+
+
 def test_deploy_replaces_private_configs_and_cleans_only_legacy_files(deployment):
     root, home, _ = deployment
     web, private = home / "www", home / ".elvis-lab"

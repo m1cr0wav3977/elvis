@@ -25,8 +25,8 @@ the six-node demonstration:
 
 `run.sh` automatically generates credentials in `.elvis-lab/` on first use
 and reuses them on later runs. Files contain secrets, have mode `0600`, and are
-ignored by Git and excluded from the Docker build context. Existing files in
-`configs/` are not modified. Before starting the containers, `run.sh` copies
+ignored by Git and excluded from the Docker build context. Legacy `configs/`
+files are not used or modified. Before starting the containers, `run.sh` copies
 only the matching node config into each container; credentials are not baked
 into the image. Docker administrators can access the copied configs.
 

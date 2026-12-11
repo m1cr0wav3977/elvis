@@ -38,12 +38,6 @@ class OrderQueue:
             self._pending.append(order)
             return order, True
 
-    def take_next(self) -> Order | None:
-        with self._lock:
-            if not self._pending:
-                return None
-            return self._pending.popleft()
-
     def take_pending_batch(self) -> list[Order]:
         with self._lock:
             orders = list(self._pending)

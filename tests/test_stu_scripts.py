@@ -261,6 +261,19 @@ def test_load_operator_token_does_not_require_node_credentials(tmp_path):
     assert test_demo.load_token(tmp_path) == "operator-secret"
 
 
+def test_local_demo_does_not_fall_back_to_legacy_configs(tmp_path, monkeypatch, capsys):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    legacy = tmp_path / "configs"
+    legacy.mkdir()
+    (legacy / "operator.ini").write_text("[auth]\ntoken = legacy-secret\n")
+    monkeypatch.setattr(test_demo, "__file__", str(scripts / "test_demo.py"))
+
+    with pytest.raises(SystemExit):
+        test_demo.load_token(test_demo.config_directory())
+    assert "Missing operator config" in capsys.readouterr().err
+
+
 def test_load_operator_token_rejects_missing_token(tmp_path):
     (tmp_path / "operator.ini").write_text("[auth]\n")
     with pytest.raises(SystemExit):
