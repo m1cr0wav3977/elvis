@@ -6,13 +6,24 @@ import pytest
 from elvis_nodes.manager import Manager
 from elvis_nodes.main import process_orders_periodically
 from elvis_nodes.order import Order, OrderStatus, OrderType
+from elvis_nodes.peer import Peer
 from elvis_nodes.worker import Worker
+from tests.auth_helpers import MANAGER_HEADERS, OPERATOR_HEADERS, configure_auth
 
 
 def make_worker() -> Worker:
     config = configparser.ConfigParser()
     config["node"] = {"type": "worker"}
     return Worker(config)
+
+
+def make_assigned_worker() -> Worker:
+    config = configparser.ConfigParser()
+    config["node"] = {"type": "worker"}
+    configure_auth(config)
+    worker = Worker(config)
+    worker.peer_list.set_manager(Peer("manager-1", "192.0.2.1", "manager"))
+    return worker
 
 
 def make_order(order_id: str | None = None) -> Order:
@@ -56,10 +67,13 @@ def test_receive_order_requires_configured_token():
 def test_get_orders_returns_pending_and_processing_orders_only(node_type, node_class):
     config = configparser.ConfigParser()
     config["node"] = {"type": node_type}
-    config["auth"] = {"order_token": "test-secret"}
+    configure_auth(config)
     node = node_class(config)
+    if isinstance(node, Worker):
+        node.peer_list.set_manager(Peer("manager-1", "192.0.2.1", "manager"))
     client = node.app.test_client()
-    headers = {"Authorization": "Bearer test-secret"}
+    headers = OPERATOR_HEADERS
+    order_headers = MANAGER_HEADERS if isinstance(node, Worker) else OPERATOR_HEADERS
 
     unauthorized = client.get("/orders")
     assert unauthorized.status_code == 401
@@ -72,7 +86,7 @@ def test_get_orders_returns_pending_and_processing_orders_only(node_type, node_c
             "kind": "execute",
             "payload": {"command": "echo"},
         },
-        headers=headers,
+        headers=order_headers,
     )
     second_response = client.post(
         "/orders",
@@ -82,7 +96,7 @@ def test_get_orders_returns_pending_and_processing_orders_only(node_type, node_c
             "kind": "http_request",
             "payload": {"method": "GET", "url": "https://example.invalid"},
         },
-        headers=headers,
+        headers=order_headers,
     )
     assert first_response.status_code == second_response.status_code == 202
 
@@ -115,10 +129,7 @@ def test_get_orders_returns_pending_and_processing_orders_only(node_type, node_c
 
 
 def test_get_orders_returns_empty_list_when_queue_has_no_active_orders():
-    config = configparser.ConfigParser()
-    config["node"] = {"type": "worker"}
-    config["auth"] = {"order_token": "test-secret"}
-    worker = Worker(config)
+    worker = make_assigned_worker()
 
     response = worker.app.test_client().get(
         "/orders",
@@ -129,9 +140,9 @@ def test_get_orders_returns_empty_list_when_queue_has_no_active_orders():
     assert response.get_json() == {"orders": []}
 
 
-def test_receive_order_accepts_environment_token(monkeypatch):
+def test_receive_order_does_not_accept_legacy_environment_token(monkeypatch):
     monkeypatch.setenv("ELVIS_ORDER_TOKEN", "environment-secret")
-    worker = make_worker()
+    worker = make_assigned_worker()
     response = worker.app.test_client().post(
         "/orders",
         json={
@@ -142,14 +153,11 @@ def test_receive_order_accepts_environment_token(monkeypatch):
         headers={"Authorization": "Bearer " + "environment" + "-secret"},
     )
 
-    assert response.status_code == 202
+    assert response.status_code == 401
 
 
 def test_receive_order_authenticates_and_enqueues_without_processing():
-    config = configparser.ConfigParser()
-    config["node"] = {"type": "worker"}
-    config["auth"] = {"order_token": "test-secret"}
-    worker = Worker(config)
+    worker = make_assigned_worker()
     client = worker.app.test_client()
     order_data = {
         "origin_node_id": "manager-1",
@@ -168,7 +176,7 @@ def test_receive_order_authenticates_and_enqueues_without_processing():
     response = client.post(
         "/orders",
         json=order_data,
-        headers={"Authorization": "Bearer test-secret"},
+        headers=MANAGER_HEADERS,
     )
 
     assert response.status_code == 202
@@ -191,10 +199,7 @@ def test_receive_order_authenticates_and_enqueues_without_processing():
 
 
 def test_receive_execute_order_accepts_documented_command_shape():
-    config = configparser.ConfigParser()
-    config["node"] = {"type": "worker"}
-    config["auth"] = {"order_token": "test-secret"}
-    worker = Worker(config)
+    worker = make_assigned_worker()
     response = worker.app.test_client().post(
         "/orders",
         json={
@@ -202,7 +207,7 @@ def test_receive_execute_order_accepts_documented_command_shape():
             "kind": "execute",
             "payload": {"command": "echo", "arguments": ["hello"]},
         },
-        headers={"Authorization": "Bearer " + "test" + "-secret"},
+        headers=MANAGER_HEADERS,
     )
 
     assert response.status_code == 202
@@ -244,14 +249,11 @@ def test_receive_execute_order_accepts_documented_command_shape():
     ],
 )
 def test_receive_order_rejects_invalid_bodies_without_enqueuing(order_data):
-    config = configparser.ConfigParser()
-    config["node"] = {"type": "worker"}
-    config["auth"] = {"order_token": "test-secret"}
-    worker = Worker(config)
+    worker = make_assigned_worker()
     response = worker.app.test_client().post(
         "/orders",
         json=order_data,
-        headers={"Authorization": "Bearer test-secret"},
+        headers=MANAGER_HEADERS,
     )
 
     assert response.status_code == 400
@@ -260,10 +262,7 @@ def test_receive_order_rejects_invalid_bodies_without_enqueuing(order_data):
 
 
 def test_receive_order_accepts_identical_retry_without_duplicate_enqueue():
-    config = configparser.ConfigParser()
-    config["node"] = {"type": "worker"}
-    config["auth"] = {"order_token": "test-secret"}
-    worker = Worker(config)
+    worker = make_assigned_worker()
     client = worker.app.test_client()
     order_data = {
         "origin_node_id": "manager-1",
@@ -271,7 +270,7 @@ def test_receive_order_accepts_identical_retry_without_duplicate_enqueue():
         "payload": {"command": "echo"},
         "order_id": "duplicate",
     }
-    headers = {"Authorization": "Bearer test-secret"}
+    headers = MANAGER_HEADERS
 
     assert client.post("/orders", json=order_data, headers=headers).status_code == 202
     response = client.post("/orders", json=order_data, headers=headers)
@@ -283,13 +282,9 @@ def test_receive_order_accepts_identical_retry_without_duplicate_enqueue():
 
 def test_receive_order_rejects_conflicting_reuse_of_order_id(monkeypatch):
     monkeypatch.delenv("ELVIS_ORDER_TOKEN", raising=False)
-    config = configparser.ConfigParser()
-    config["node"] = {"type": "worker"}
-    config["auth"] = {"order_token": "test-secret"}
-    worker = Worker(config)
+    worker = make_assigned_worker()
     client = worker.app.test_client()
-    headers = {"Authorization": f"Bearer {worker.order_token}"}
-    headers = {"Authorization": "Bearer test-secret"}
+    headers = MANAGER_HEADERS
     original = {
         "origin_node_id": "manager-1",
         "kind": "execute",
@@ -297,8 +292,6 @@ def test_receive_order_rejects_conflicting_reuse_of_order_id(monkeypatch):
         "order_id": "duplicate",
     }
     conflicting = {**original, "payload": {"command": "other"}}
-    headers["Authorization"] = f"Bearer {worker.order_token}"
-
     assert client.post("/orders", json=original, headers=headers).status_code == 202
     response = client.post("/orders", json=conflicting, headers=headers)
 

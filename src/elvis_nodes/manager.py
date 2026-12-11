@@ -108,9 +108,7 @@ class Manager(Node):
         })
 
     def add_peer_manager(self):
-        auth_error = self._order_authorization_error(
-            "manager peer registration unavailable", "invalid authorization"
-        )
+        _, auth_error = self._authorize("operator", "manager peer registration unavailable")
         if auth_error is not None:
             return auth_error
 
@@ -132,9 +130,7 @@ class Manager(Node):
         return jsonify({"status": "registered"}), 200
 
     def assign_workers(self):
-        auth_error = self._order_authorization_error(
-            "worker assignment unavailable", "invalid authorization"
-        )
+        _, auth_error = self._authorize("operator", "worker assignment unavailable")
         if auth_error is not None:
             return auth_error
 
@@ -176,6 +172,8 @@ class Manager(Node):
                 return "unconfirmed"
 
             worker = Peer(info["node_id"], address, "worker")
+            if not self.credentials.trusts(worker.node_id, "worker"):
+                return "refused"
             if any(
                 peer.node_id == worker.node_id and peer != worker
                 for peer in self.peer_list.get_peers()
@@ -202,10 +200,8 @@ class Manager(Node):
         except (OSError, HTTPException):
             return "unconfirmed"
 
-        if (
-            status == 409
-            and isinstance(response, dict)
-            and response.get("status") == "refused"
+        if status == 403 or (
+            status == 409 and isinstance(response, dict) and response.get("status") == "refused"
         ):
             return "refused"
         if status != 200 or not isinstance(response, dict):
@@ -231,9 +227,7 @@ class Manager(Node):
         return result
 
     def dispatch_order(self):
-        auth_error = self._order_authorization_error(
-            "order dispatch unavailable", "invalid authorization"
-        )
+        _, auth_error = self._authorize("operator", "order dispatch unavailable")
         if auth_error is not None:
             return auth_error
 
@@ -340,9 +334,7 @@ class Manager(Node):
             )
 
     def get_dispatch(self, order_id: str):
-        auth_error = self._order_authorization_error(
-            "dispatch listing unavailable", "invalid authorization"
-        )
+        _, auth_error = self._authorize("operator", "dispatch listing unavailable")
         if auth_error is not None:
             return auth_error
         dispatch = self.dispatch_queue.get(order_id)
@@ -351,9 +343,7 @@ class Manager(Node):
         return jsonify(self._dispatch_data(order_id)), 200
 
     def receive_order_feedback(self, order_id: str):
-        auth_error = self._order_authorization_error(
-            "order feedback unavailable", "invalid authorization"
-        )
+        identity, auth_error = self._authorize("worker", "order feedback unavailable")
         if auth_error is not None:
             return auth_error
 
@@ -367,6 +357,12 @@ class Manager(Node):
             or data["status"] not in {"processing", "completed", "failed"}
         ):
             return jsonify({"error": "invalid order feedback"}), 400
+        if (
+            identity is None
+            or identity.node_id != data["worker_id"]
+            or not any(peer.node_id == identity.node_id for peer in self.peer_list.get_workers())
+        ):
+            return jsonify({"error": "forbidden"}), 403
         try:
             status = WorkerOrderStatus(data["status"])
             current = self.dispatch_queue.update_worker_status(
@@ -409,13 +405,13 @@ class Manager(Node):
             "peer_port", self.config["node"].getint("port", 8080)
         )
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
+        headers = {"Content-Type": "application/json"}
+        if payload is not None:
+            headers["Authorization"] = f"Bearer {self.credentials.node_token}"
         worker_request = Request(
             f"http://{host}:{port}{path}",
             data=body,
-            headers={
-                "Authorization": f"Bearer {self.order_token}",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
             method="POST" if payload is not None else "GET",
         )
         opener = build_opener(ProxyHandler({}), _NoRedirectHandler())

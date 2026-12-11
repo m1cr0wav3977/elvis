@@ -34,7 +34,10 @@ def main() -> None:
 
     args = parse_args()
     config = configparser.ConfigParser()
-    config.read(args.config)
+    if not config.read(args.config):
+        raise SystemExit(f"Could not read node configuration: {args.config}")
+    if not config.has_section("node"):
+        raise SystemExit(f"Missing [node] section in configuration: {args.config}")
 
     if config["node"]["type"] == "manager":
         from elvis_nodes.manager import Manager

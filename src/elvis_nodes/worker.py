@@ -7,6 +7,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from flask import jsonify, request
 
+from elvis_nodes.auth import Identity
 from elvis_nodes.node import Node
 from elvis_nodes.order import Order
 from elvis_nodes.peer import Peer
@@ -60,9 +61,7 @@ class Worker(Node):
         })
 
     def claim_manager(self):
-        auth_error = self._order_authorization_error(
-            "manager claim unavailable", "invalid authorization"
-        )
+        identity, auth_error = self._authorize("manager", "manager claim unavailable")
         if auth_error is not None:
             return auth_error
 
@@ -71,6 +70,13 @@ class Worker(Node):
         except ValueError:
             return jsonify({"error": "invalid manager peer"}), 400
 
+        if (
+            identity is None
+            or identity.node_id != self.credentials.approved_manager
+            or manager.node_id != identity.node_id
+        ):
+            return jsonify({"error": "forbidden"}), 403
+
         try:
             result = self.peer_list.claim_manager(manager)
         except ValueError:
@@ -78,6 +84,15 @@ class Worker(Node):
         if result == "refused":
             return jsonify({"status": result}), 409
         return jsonify({"status": result}), 200
+
+    def _may_receive_order(self, identity: Identity, order: Order) -> bool:
+        manager = self.peer_list.get_manager()
+        return (
+            identity.role == "manager"
+            and manager is not None
+            and identity.node_id == self.credentials.approved_manager
+            and identity.node_id == manager.node_id == order.origin_node_id
+        )
 
     def order_status_changed(self, order: Order) -> None:
         manager = self.peer_list.get_manager()
@@ -106,7 +121,7 @@ class Worker(Node):
             url,
             data=payload,
             headers={
-                "Authorization": f"Bearer {self.order_token}",
+                "Authorization": f"Bearer {self.credentials.node_token}",
                 "Content-Type": "application/json",
             },
             method="POST",

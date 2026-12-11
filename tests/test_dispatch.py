@@ -13,6 +13,7 @@ from elvis_nodes.manager import Manager
 from elvis_nodes.order import Order, OrderType
 from elvis_nodes.peer import Peer
 from elvis_nodes.worker import Worker
+from tests.auth_helpers import WORKER_HEADERS, configure_auth
 
 
 WORKERS = tuple(
@@ -24,7 +25,7 @@ WORKERS = tuple(
 def make_manager() -> Manager:
     config = configparser.ConfigParser()
     config["node"] = {"type": "manager", "id": "manager-1", "ip": "192.0.2.20"}
-    config["auth"] = {"order_token": "test-secret"}
+    configure_auth(config)
     return Manager(config)
 
 
@@ -166,7 +167,7 @@ def test_dispatch_route_forwards_order_and_receives_worker_lifecycle_feedback():
     manager = make_manager()
     worker_config = configparser.ConfigParser()
     worker_config["node"] = {"type": "worker", "id": "worker-1"}
-    worker_config["auth"] = {"order_token": "test-secret"}
+    configure_auth(worker_config)
     worker = Worker(worker_config)
     worker.peer_list.set_manager(Peer(manager.node_id, "127.0.0.1", "manager"))
     worker_server = make_server("127.0.0.1", 0, worker.app)
@@ -283,25 +284,25 @@ def test_feedback_route_rejects_unknown_workers_and_unauthorized_requests():
     unknown_worker = client.post(
         "/orders/feedback-order/feedback",
         json={"worker_id": "not-selected", "status": "processing"},
-        headers=HEADERS,
+        headers=WORKER_HEADERS,
     )
-    assert unknown_worker.status_code == 404
+    assert unknown_worker.status_code == 403
 
     accepted_feedback = client.post(
         "/orders/feedback-order/feedback",
         json={"worker_id": "worker-1", "status": "processing"},
-        headers=HEADERS,
+        headers=WORKER_HEADERS,
     )
     assert accepted_feedback.status_code == 200
     completed_feedback = client.post(
         "/orders/feedback-order/feedback",
         json={"worker_id": "worker-1", "status": "completed"},
-        headers=HEADERS,
+        headers=WORKER_HEADERS,
     )
     assert completed_feedback.status_code == 200
     stale_feedback = client.post(
         "/orders/feedback-order/feedback",
         json={"worker_id": "worker-1", "status": "processing"},
-        headers=HEADERS,
+        headers=WORKER_HEADERS,
     )
     assert stale_feedback.status_code == 409

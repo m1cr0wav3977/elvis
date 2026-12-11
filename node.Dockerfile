@@ -2,8 +2,8 @@
 FROM debian:trixie-slim
 
 WORKDIR /app
+RUN mkdir -m 700 /app/configs
 COPY build/elvis-node ./elvis-node
-COPY configs/ ./configs/
 
 ENTRYPOINT ["/app/elvis-node"]
 CMD ["--config", "/app/configs/manager1.ini"]

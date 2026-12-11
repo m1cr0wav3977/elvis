@@ -4,8 +4,6 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE_FILE="${ROOT_DIR}/docker-compose-dev.yml"
 
-"${ROOT_DIR}/scripts/build.sh"
-docker compose -f "$COMPOSE_FILE" up --build --detach
 TEST_STARTED_AT="$(date --iso-8601=seconds)"
 
 export ELVIS_MANAGER1_URL="${ELVIS_MANAGER1_URL:-http://127.0.0.1:8081}"

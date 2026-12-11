@@ -8,6 +8,7 @@ from werkzeug.serving import make_server
 from elvis_nodes.manager import Manager
 from elvis_nodes.peer import Peer
 from elvis_nodes.worker import Worker
+from tests.auth_helpers import MANAGER_HEADERS, configure_auth
 
 
 HEADERS = {"Authorization": "Bearer test-secret"}
@@ -23,7 +24,7 @@ def make_node_config(
 ) -> configparser.ConfigParser:
     config = configparser.ConfigParser()
     config["node"] = {"type": node_type, "id": node_id, "ip": address}
-    config["auth"] = {"order_token": "test-secret"}
+    configure_auth(config)
     return config
 
 
@@ -43,7 +44,7 @@ def connect_workers(manager, monkeypatch, workers):
         if payload is None:
             response = client.get(path)
         else:
-            response = client.post(path, json=payload, headers=HEADERS)
+            response = client.post(path, json=payload, headers=MANAGER_HEADERS)
         return response.status_code, response.get_json()
 
     monkeypatch.setattr(manager, "_request_worker", request_worker)
@@ -132,6 +133,34 @@ def test_assign_workers_communicates_with_worker_over_http(manager):
     assert manager.peer_list.get_workers() == (
         Peer("worker-1", "127.0.0.1", "worker"),
     )
+
+
+def test_worker_info_request_does_not_send_manager_token(manager, monkeypatch):
+    requests = []
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    class Opener:
+        def open(self, request, timeout):
+            requests.append(request)
+            return Response()
+
+    monkeypatch.setattr("elvis_nodes.manager.build_opener", lambda *args: Opener())
+    manager._request_worker("192.0.2.2", "/info")
+    manager._request_worker("192.0.2.2", "/manager/claim", MANAGER)
+
+    assert requests[0].get_header("Authorization") is None
+    assert requests[1].get_header("Authorization") == "Bearer manager-secret"
 
 
 @pytest.mark.parametrize(

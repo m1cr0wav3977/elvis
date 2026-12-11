@@ -5,6 +5,7 @@ import pytest
 from elvis_nodes.manager import Manager
 from elvis_nodes.peer import Peer
 from elvis_nodes.worker import Worker
+from tests.auth_helpers import configure_auth
 
 
 HEADERS = {"Authorization": "Bearer test-secret"}
@@ -16,7 +17,7 @@ def manager(monkeypatch):
     monkeypatch.delenv("ELVIS_ORDER_TOKEN", raising=False)
     config = configparser.ConfigParser()
     config["node"] = {"type": "manager", "id": "manager-1", "ip": "192.0.2.1"}
-    config["auth"] = {"order_token": "test-secret"}
+    configure_auth(config)
     return Manager(config)
 
 

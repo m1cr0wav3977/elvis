@@ -1,7 +1,5 @@
 import configparser
-import hmac
 import logging
-import os
 import platform
 import socket
 from threading import Lock
@@ -11,6 +9,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, jsonify, request
 
+from elvis_nodes.auth import Credentials, Identity, Role
 from elvis_nodes.order import JSONValue, Order, OrderType
 from elvis_nodes.orderqueue import OrderQueue
 
@@ -40,9 +39,7 @@ class Node:
         self.commands_completed = 0
         self.order_queue = OrderQueue()
         self._order_processing_lock = Lock()
-        self.order_token = os.environ.get("ELVIS_ORDER_TOKEN") or config.get(
-            "auth", "order_token", fallback=""
-        )
+        self.credentials = Credentials(config, self.node_type)
 
         self.app = Flask(__name__)
         self.register_routes()
@@ -100,7 +97,7 @@ class Node:
         return jsonify(self.node_info())
 
     def list_orders(self):
-        auth_error = self._order_authorization_error("order listing unavailable")
+        _, auth_error = self._authorize("operator", "order listing unavailable")
         if auth_error is not None:
             return auth_error
 
@@ -121,7 +118,8 @@ class Node:
             })
 
     def receive_order(self):
-        auth_error = self._order_authorization_error("order submission unavailable")
+        role: Role = "manager" if self.node_type == "worker" else "operator"
+        identity, auth_error = self._authorize(role, "order submission unavailable")
         if auth_error is not None:
             return auth_error
 
@@ -130,6 +128,9 @@ class Node:
             order = self._parse_order(data)
         except ValueError:
             return jsonify({"error": "invalid order"}), 400
+
+        if identity is None or not self._may_receive_order(identity, order):
+            return jsonify({"error": "forbidden"}), 403
 
         try:
             order, inserted = self.order_queue.enqueue_idempotent(order)
@@ -183,21 +184,18 @@ class Node:
             payload=payload,
         )
 
-    def _order_authorization_error(
-        self, unavailable_message: str, invalid_message: str = "invalid order"
-    ):
-        if not self.order_token:
-            return jsonify({"error": unavailable_message}), 503
+    def _authorize(self, role: Role, unavailable_message: str):
+        if not self.credentials.enabled:
+            return None, (jsonify({"error": unavailable_message}), 503)
+        identity = self.credentials.authenticate(request.headers.get("Authorization", ""))
+        if identity is None:
+            return None, (jsonify({"error": "invalid authorization"}), 401)
+        if identity.role != role:
+            return None, (jsonify({"error": "forbidden"}), 403)
+        return identity, None
 
-        authorization = request.headers.get("Authorization", "")
-        scheme, separator, token = authorization.partition(" ")
-        if (
-            not separator
-            or scheme.lower() != "bearer"
-            or not hmac.compare_digest(token, self.order_token)
-        ):
-            return jsonify({"error": invalid_message}), 401
-        return None
+    def _may_receive_order(self, identity: Identity, order: Order) -> bool:
+        return identity.role == "operator"
 
     @staticmethod
     def _valid_order_payload(kind: OrderType, payload: dict[str, JSONValue]) -> bool:

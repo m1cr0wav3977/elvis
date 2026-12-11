@@ -9,35 +9,67 @@ authorized lab. It targets Linux and does not implement NAT traversal.
 
 The project is developed in installments: node roles and basic APIs; order
 receipt and authentication; peer management and worker coordination; and,
-eventually, stronger per-node credentials and protected communications.
+per-identity credentials. Transport protection remains future work.
+See the [Project 4 design](design_docs/project4.md) for authentication and
+authorization details.
 
 ## Quick start
 
-Requirements: Python 3.11 or newer, Docker, and Docker Compose. Provide the six
-INI files in `configs/`, each with the same `[auth] order_token`. These local
-credential-bearing configs are ignored by Git.
-
-Run the six-node demonstration:
+Requirements: Python 3.11 or newer, Docker, and Docker Compose. Start and test
+the six-node demonstration:
 
 ```bash
-bash scripts/test-dev.sh
+./run.sh
+./scripts/test-dev.sh
 ```
 
-The script builds the Linux node binary and starts three managers and three
-workers in Docker Compose. It assigns one worker to each manager, registers the
-managers with one another, then dispatches one dry-run order through each
-manager. The demo waits for each worker to report completion. The nodes log
-assignment, manager registration, order processing, and feedback. Containers
-remain running so you can inspect their logs:
+`run.sh` automatically generates credentials in `.elvis-lab/` on first use
+and reuses them on later runs. Files contain secrets, have mode `0600`, and are
+ignored by Git and excluded from the Docker build context. Existing files in
+`configs/` are not modified. Before starting the containers, `run.sh` copies
+only the matching node config into each container; credentials are not baked
+into the image. Docker administrators can access the copied configs.
+
+`run.sh` builds the Linux binary, recreates and starts three managers and three
+workers in the background, and waits for them to become reachable. The test assumes the
+nodes are already running and verifies that every node rejects an incorrect
+bearer token and accepts the operator token, then assigns one worker to each
+manager, registers the managers with one another, and dispatches a dry-run
+order through each manager. It waits for each worker to report completion.
+Containers remain running so you can inspect their logs:
 
 ```bash
 docker compose -f docker-compose-dev.yml logs --follow
 docker compose -f docker-compose-dev.yml down
 ```
 
-The three managers are published on host ports `8081`–`8083`; the workers are
+The three managers are published on loopback host ports `8081`–`8083`; the workers are
 on `8084`–`8086`. To build and run only one node binary, use
 `./scripts/build.sh` and then `./build/elvis-node --config <node.ini>`.
+
+### Stu
+
+On Stu, stop the previous deployment if present:
+
+```bash
+cd ~/www
+./stop-stu.sh
+```
+
+From the local checkout, deploy the new version:
+
+```bash
+./scripts/deploy_to_stu.sh
+```
+
+Deployment starts the nodes and waits for them to become reachable. Then on
+Stu, run `./test-stu.sh` to run the authentication, assignment, and order
+tests against the running nodes. Run `./stop-stu.sh` when finished.
+The Project 4 stop script removes the known Elvis binaries, scripts, logs,
+PID files, and credentials; it removes itself too, so redeploy before testing
+again. It leaves unrelated files untouched and requires Linux pidfd support.
+The older Project 3 stop script only stops nodes; deployment cleans up the
+old Elvis files after checking that the nodes are stopped.
 
 ## High-level architecture
 
@@ -59,9 +91,20 @@ processing and completion feedback to their assigned manager. Nodes own their
 queues and the related state is currently in memory, so it is lost on restart.
 
 Orders are processed in dry-run mode: `execute` and `http_request` payloads
-describe work but do not run commands or send requests. The shared bearer
-token is suitable only for the trusted, isolated lab; it does not identify an
-individual manager and the HTTP traffic is not encrypted.
+describe work but do not run commands or send requests. The bearer
+credentials identify individual senders, but HTTP is unencrypted: bearer
+tokens and request data can be observed and replayed, and clients cannot
+authenticate servers. A receiver also holds the tokens it validates and can
+impersonate those senders. Use only an authorized, isolated lab; do not expose
+these services to untrusted networks.
+
+Each node config has `[node]` fields `type`, `id`, `ip`, `host`, `port`, and
+`peer_port`; `[auth] node_token` is that node's sender secret. Workers also
+have `[auth] approved_manager`. Each `[trusted:<identity>]` section contains
+the identity's `role` and `token`. The generated managers trust the operator
+and their assigned worker; each worker trusts the operator and its approved
+manager. `.elvis-lab/operator.ini` contains only `[auth] token` for the operator.
+No node receives all identities' credentials.
 
 ## API reference
 
@@ -70,11 +113,21 @@ All examples below use `http://localhost:8081` for Manager 1 and
 you want to contact. Authenticated endpoints require:
 
 ```http
-Authorization: Bearer <shared-token>
+Authorization: Bearer <sender-token>
 Content-Type: application/json
 ```
 
-Each node reads its token from `[auth] order_token` in its INI file.
+The operator uses `.elvis-lab/operator.ini`; nodes send their own `node_token`.
+Authenticated identities are subject to these route policies:
+
+| Route | Allowed sender |
+|---|---|
+| `GET /orders` | operator |
+| `POST /orders` on a manager | operator |
+| `POST /orders` on a worker | its approved and assigned manager, matching `origin_node_id` |
+| `POST /peers/managers`, `POST /workers/assign`, `POST /orders/dispatch`, `GET /orders/<id>/dispatch` | operator |
+| `POST /manager/claim` | approved manager, matching the claimed identity |
+| `POST /orders/<id>/feedback` | assigned worker, matching `worker_id` |
 
 ### Node information
 
@@ -193,7 +246,8 @@ Workers report lifecycle changes to their assigned manager using authenticated
 sent by the worker automatically; a worker reports only orders originating
 from its assigned manager.
 
-Invalid requests return `400`; invalid bearer tokens return `401`; an endpoint
-that requires a token returns `503` if none is configured. Other endpoints
+Invalid requests return `400`; invalid bearer tokens return `401`; a trusted
+identity without permission returns `403`; an endpoint requiring authentication
+returns `503` if credentials are not configured. Other endpoints
 may return `404` for unknown dispatches, `409` for conflicts or invalid state
 transitions, and per-worker `unconfirmed` results for communication failures.

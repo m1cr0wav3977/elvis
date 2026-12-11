@@ -5,10 +5,11 @@ import pytest
 from elvis_nodes.manager import Manager
 from elvis_nodes.peer import Peer
 from elvis_nodes.worker import Worker
+from tests.auth_helpers import MANAGER_HEADERS, configure_auth
 
 
 MANAGER = {"node_id": "manager-1", "ip_address": "192.0.2.1", "node_type": "manager"}
-HEADERS = {"Authorization": "Bearer test-secret"}
+HEADERS = MANAGER_HEADERS
 
 
 @pytest.fixture
@@ -16,7 +17,7 @@ def worker(monkeypatch):
     monkeypatch.delenv("ELVIS_ORDER_TOKEN", raising=False)
     config = configparser.ConfigParser()
     config["node"] = {"type": "worker"}
-    config["auth"] = {"order_token": "test-secret"}
+    configure_auth(config)
     return Worker(config)
 
 
@@ -36,8 +37,8 @@ def test_claim_accepts_retries_and_refuses_other_managers(worker):
         json={**MANAGER, "node_id": "manager-2", "ip_address": "192.0.2.2"},
         headers=HEADERS,
     )
-    assert response.status_code == 409
-    assert response.get_json() == {"status": "refused"}
+    assert response.status_code == 403
+    assert response.get_json() == {"error": "forbidden"}
     assert worker.peer_list.get_manager() == Peer(**MANAGER)
 
 

@@ -1,12 +1,25 @@
 import configparser
+import sys
 import uuid
 
 import pytest
 
 from elvis_nodes.manager import Manager
+from elvis_nodes import main
 from elvis_nodes.peer import Peer
 from elvis_nodes.peer_list import ManagerPeerList, WorkerPeerList
 from elvis_nodes.worker import Worker
+
+
+@pytest.mark.parametrize("contents", [None, "[other]\nvalue = 1\n"])
+def test_main_reports_unreadable_or_missing_node_configuration(tmp_path, monkeypatch, contents):
+    config = tmp_path / "node.ini"
+    if contents is not None:
+        config.write_text(contents)
+    monkeypatch.setattr(sys, "argv", ["elvis-node", "--config", str(config)])
+    message = "Could not read node configuration" if contents is None else "Missing \\[node\\] section"
+    with pytest.raises(SystemExit, match=message):
+        main.main()
 
 
 def make_config(node_type: str) -> configparser.ConfigParser:

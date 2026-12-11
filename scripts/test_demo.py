@@ -26,6 +26,18 @@ NODES = (
 CONFIG_NAMES = ("manager1", "manager2", "manager3", "worker1", "worker2", "worker3")
 
 
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, new_url):
+        return None
+
+
+def open_request(request: urllib.request.Request, timeout: int):
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), NoRedirectHandler()
+    )
+    return opener.open(request, timeout=timeout)
+
+
 def fail(message: str) -> NoReturn:
     print(f"ERROR: {message}", file=sys.stderr)
     raise SystemExit(1)
@@ -34,6 +46,7 @@ def fail(message: str) -> NoReturn:
 def config_directory() -> Path:
     script_dir = Path(__file__).resolve().parent
     config_dirs = (
+        script_dir.parent / ".elvis-lab",
         script_dir / "configs",
         script_dir.parent / "configs",
         script_dir,
@@ -42,33 +55,24 @@ def config_directory() -> Path:
         (
             candidate
             for candidate in config_dirs
-            if all(
-                (candidate / f"{name}.ini").is_file()
-                for name in CONFIG_NAMES
-            )
+            if (candidate / "operator.ini").is_file()
         ),
         None,
     )
     if config_dir is None:
-        fail("Could not find all six node INI files beside the script or in configs/")
+        fail("Could not find operator.ini beside the script or in configs/")
     return config_dir
 
 
 def load_token(config_dir: Path) -> str:
-    tokens = set()
-    for name in CONFIG_NAMES:
-        config_path = config_dir / f"{name}.ini"
-        if not config_path.is_file():
-            fail(f"Missing node config: {config_path}")
-        config = configparser.ConfigParser()
-        config.read(config_path)
-        token = config.get("auth", "order_token", fallback="").strip()
-        if not token:
-            fail(f"{config_path} has no [auth] order_token")
-        tokens.add(token)
-    if len(tokens) != 1:
-        fail("All six node configs must use the same [auth] order_token")
-    return tokens.pop()
+    config_path = config_dir / "operator.ini"
+    config = configparser.ConfigParser()
+    if not config.read(config_path):
+        fail(f"Missing operator config: {config_path}")
+    token = config.get("auth", "token", raw=True, fallback="").strip()
+    if not token:
+        fail(f"{config_path} has no [auth] token")
+    return token
 
 
 def request(
@@ -78,9 +82,13 @@ def request(
     body: dict | None = None,
     expected: tuple[int, ...] = (200,),
     verbose: bool = True,
+    bearer_token: str | None = None,
 ) -> dict:
     url = f"{base_url.rstrip('/')}{path}"
-    headers = {"Authorization": f"Bearer {TOKEN}"}
+    headers = {}
+    if not (method == "GET" and path in {"/health", "/info", "/status"}):
+        token = TOKEN if bearer_token is None else bearer_token
+        headers["Authorization"] = f"Bearer {token}"
     encoded_body = None
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -89,12 +97,13 @@ def request(
         url, data=encoded_body, headers=headers, method=method
     )
     try:
-        with urllib.request.urlopen(req, timeout=10) as response:
+        with open_request(req, timeout=10) as response:
             status = response.status
             raw = response.read()
     except urllib.error.HTTPError as error:
         status = error.code
-        raw = error.read()
+        with error:
+            raw = error.read()
     except (OSError, urllib.error.URLError) as error:
         fail(f"{method} {url} failed: {error}")
 
@@ -114,18 +123,27 @@ def request(
     return result
 
 
+def check_authentication(urls: dict[str, str]) -> None:
+    print("\nChecking bearer authentication on all nodes...")
+    invalid_token = f"invalid-{uuid.uuid4()}"
+    for name, url in urls.items():
+        request(
+            url, "GET", "/orders", expected=(401,), verbose=False,
+            bearer_token=invalid_token,
+        )
+        request(url, "GET", "/orders", expected=(200,), verbose=False)
+        print(f"{name}: incorrect token rejected (HTTP 401); operator accepted (HTTP 200)")
+
+
 def wait_for_nodes(urls: dict[str, str], timeout: int) -> None:
     print("\nChecking that all six nodes are reachable...")
     deadline = time.monotonic() + timeout
     pending = set(urls)
     while pending and time.monotonic() < deadline:
         for name in tuple(pending):
-            req = urllib.request.Request(
-                f"{urls[name]}/health",
-                headers={"Authorization": f"Bearer {TOKEN}"},
-            )
+            req = urllib.request.Request(f"{urls[name]}/health")
             try:
-                with urllib.request.urlopen(req, timeout=3) as response:
+                with open_request(req, timeout=3) as response:
                     if response.status != 200:
                         continue
             except (OSError, urllib.error.URLError):
@@ -140,24 +158,25 @@ def wait_for_nodes(urls: dict[str, str], timeout: int) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", nargs="?", choices=("all", "init", "orders"), default="all")
+    parser.add_argument(
+        "phase", nargs="?", choices=("all", "ready"), default="all"
+    )
     parser.add_argument(
         "--stu", action="store_true",
-        help="Use localhost and ports from the deployed Stu INI files",
+        help="Use loopback addresses and ports from the deployed Stu INI files",
     )
     args = parser.parse_args()
     global TOKEN
-    config_dir = Path(__file__).resolve().parent if args.stu else config_directory()
+    config_dir = Path.home() / ".elvis-lab" if args.stu else config_directory()
     TOKEN = load_token(config_dir)
-    if not TOKEN:
-        fail("A shared order token must be configured in manager1.ini")
     if args.stu:
         urls = {}
         for (name, _), config_name in zip(NODES, CONFIG_NAMES):
             config = configparser.ConfigParser()
             config.read(config_dir / f"{config_name}.ini")
             port = config.getint("node", "port")
-            urls[name] = f"http://127.0.0.1:{port}"
+            address = config.get("node", "ip")
+            urls[name] = f"http://{address}:{port}"
     else:
         urls = {name: os.environ.get(variable, "").rstrip("/") for name, variable in NODES}
         missing = [variable for name, variable in NODES if not urls[name]]
@@ -168,6 +187,9 @@ def main() -> None:
     if timeout < 1:
         fail("ELVIS_TEST_TIMEOUT must be a positive number of seconds")
     wait_for_nodes(urls, min(timeout, 90))
+    if args.phase == "ready":
+        return
+    check_authentication(urls)
 
     managers: dict[str, dict[str, str]] = {}
     workers: dict[str, dict[str, str]] = {}
@@ -194,10 +216,8 @@ def main() -> None:
 
     manager_names = tuple(managers)
     worker_names = tuple(workers)
-    if args.phase in ("all", "init"):
-        initialize_topology(urls, managers, workers, manager_names, worker_names)
-    if args.phase in ("all", "orders"):
-        dispatch_orders(urls, manager_names, timeout)
+    initialize_topology(urls, managers, workers, manager_names, worker_names)
+    dispatch_orders(urls, manager_names, timeout)
 
 
 def initialize_topology(
@@ -258,7 +278,7 @@ def dispatch_orders(
     print("\nDispatching one dry-run order from each manager:")
     dispatch_ids: dict[str, str] = {}
     for manager_name in manager_names:
-        order_id = f"project3-demo-{uuid.uuid4()}"
+        order_id = f"elvis-demo-{uuid.uuid4()}"
         print(f"Sending a dry-run order from {manager_name} to its worker...")
         result = request(
             urls[manager_name],
@@ -269,7 +289,7 @@ def dispatch_orders(
                 "kind": "execute",
                 "payload": {
                     "command": "echo",
-                    "arguments": [f"project 3 dry-run from {manager_name}"],
+                    "arguments": [f"dry-run from {manager_name}"],
                 },
                 "target": {"type": "all"},
             },
